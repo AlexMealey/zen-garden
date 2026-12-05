@@ -349,6 +349,9 @@ export function setupUI(app) {
         }),
         slider('Volume', st.volume, { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { st.volume = v; app.audio.setVolume(v); }, onChange: () => live('settings') }),
         note('Water, wind, chimes, crickets at night, and rain. All of it is generated live.'),
+        h('div', { class: 'opt' }, h('div', { class: 'lab' }, 'In a background tab'),
+          seg([['keep', 'Keep playing'], ['pause', 'Pause']], st.bgSound || 'keep', (v) => { st.bgSound = v; live('settings'); })),
+        note('Nothing is drawn while the tab is hidden. “Keep playing” runs only the sound, which is very light.'),
       ),
       graphicsSection(st),
       section('Save & share',
@@ -405,6 +408,15 @@ export function setupUI(app) {
   applyTheme();
 
   // ---------- auto camera & picture in picture ----------
+  const pauseB = document.getElementById('pause');
+  pauseB.onclick = () => app.togglePause();
+  app.onPause = (on) => {
+    pauseB.classList.toggle('on', on);
+    pauseB.setAttribute('aria-pressed', on);
+    pauseB.title = on ? 'Play (Space)' : 'Pause (Space)';
+    document.body.classList.toggle('paused', on);
+    app.toast(on ? 'Paused: everything holds still while you edit' : 'Playing');
+  };
   const driftB = document.getElementById('drift'), pipB = document.getElementById('pip');
   driftB.onclick = () => app.director.toggle();
   pipB.hidden = !app.pip.supported;

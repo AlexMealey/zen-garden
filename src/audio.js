@@ -85,6 +85,7 @@ export class Ambience {
 
     clearTimeout(this._fadeOutTimer);
     this._fadeOutTimer = null;
+    this._bgPaused = false;
     this._enabled = true;
 
     try {
@@ -119,6 +120,36 @@ export class Ambience {
       this._fadeOutTimer = null;
       if (!this._enabled && this.ctx) this.ctx.suspend().catch(() => {});
     }, 800);
+  }
+
+  /** Background tab with "pause" chosen: fade out and suspend, without changing `enabled`. */
+  pauseBackground() {
+    if (!this._enabled || !this.ctx || this._bgPaused) return;
+    this._bgPaused = true;
+    const now = this.ctx.currentTime, g = this.master.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.setTargetAtTime(0, now, FADE_OUT_TC);
+    clearTimeout(this._fadeOutTimer);
+    this._fadeOutTimer = setTimeout(() => {
+      this._fadeOutTimer = null;
+      if (this._bgPaused && this.ctx) this.ctx.suspend().catch(() => {});
+    }, 800);
+  }
+
+  /** Back in the foreground: resume and fade in again (only if sound is on). */
+  async resumeBackground() {
+    if (!this._bgPaused) return;
+    this._bgPaused = false;
+    clearTimeout(this._fadeOutTimer);
+    this._fadeOutTimer = null;
+    if (!this._enabled || !this.ctx) return;
+    try { if (this.ctx.state !== 'running') await this.ctx.resume(); } catch { return; }
+    if (this._bgPaused || !this._enabled) return;
+    const now = this.ctx.currentTime, g = this.master.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.setTargetAtTime(this._volume, now, FADE_IN_TC);
   }
 
   setVolume(v) {
