@@ -129,6 +129,8 @@ input[type=range] { width: 100%; accent-color: var(--ink); height: 22px; margin:
 #hint li { margin: 6px 0; }
 #hint li b { color: var(--ink); }
 #hintok { background: var(--ink); color: var(--on-ink); padding: 10px 22px; border-radius: 999px; font-weight: 600; }
+#pause .i-play, #pause.on .i-pause { display: none; }
+#pause.on .i-play { display: block; }
 #fps {
   position: fixed; left: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 5; pointer-events: none;
   font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 5px 8px; border-radius: 7px;

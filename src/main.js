@@ -18,6 +18,7 @@ import { Director } from './director.js';
 import { PiP } from './pip.js';
 import { globalUniforms, clamp } from './util.js';
 import { PRESETS, detectPreset } from './gfx.js';
+import { makeTicker } from './ticker.js';
 import { HALF, POND } from './layout.js';
 
 const canvas = document.getElementById('c');
@@ -48,6 +49,7 @@ controls.minPolarAngle = 0.15;
 controls.addEventListener('change', () => {
   const t = controls.target;
   t.x = clamp(t.x, -HALF, HALF); t.z = clamp(t.z, -HALF, HALF + 1); t.y = clamp(t.y, 0, 2.5);
+  app.needsRender = true; // keeps drawing while paused and the view moves (only fires after setup)
 });
 
 // ---------- world ----------
@@ -65,6 +67,7 @@ const app = {
   THREE, renderer, scene, camera, controls, canvas, courtyard, gravel, sky, bonsai, water, koi, objects, weather, audio,
   store, mode: 'view', HOME, env: null, maxLights: 4, layout: { POND },
   aaAtStart: startAA, gfx: null, dynScale: 1, shadowDirty: true,
+  power: 'active', powerScale: 1, userPaused: false, needsRender: true,
   toast(msg) {
     const el = document.getElementById('toast');
     el.textContent = msg;
@@ -80,6 +83,7 @@ const app = {
       const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
       controls.target.lerpVectors(a, target, e);
       camera.position.lerpVectors(b, pos, e);
+      app.needsRender = true;
       if (k < 1) requestAnimationFrame(step);
     };
     step();
@@ -117,9 +121,17 @@ const app = {
   },
   applyPixelRatio() {
     const base = Math.min(window.devicePixelRatio || 1, app.gfx.cap);
-    renderer.setPixelRatio(Math.max(0.35, base * app.dynScale));
+    renderer.setPixelRatio(Math.max(0.35, base * app.dynScale * app.powerScale));
     resize();
   },
+  /** Manual pause: freezes every animation; the view is redrawn only when something changes. */
+  setPaused(on) {
+    app.userPaused = on;
+    app.needsRender = true;
+    perf.t0 = 0; perf.frames = 0;
+    app.onPause?.(on);
+  },
+  togglePause() { app.setPaused(!app.userPaused); },
 };
 app.director = new Director(app);
 app.pip = new PiP(app);
@@ -144,6 +156,7 @@ store.subscribe((sections, source) => {
   }
   if (has('tree') || has('objects') || has('season')) app.shadowDirty = true;
   if (source === 'load') weather.settle(s);
+  app.needsRender = true;
   if (!sections.every((k) => k === 'history')) saveSoon(s);
 });
 
@@ -169,8 +182,12 @@ async function boot() {
 
 // ---------- loop ----------
 function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
+  // Picture in picture with the tab hidden: render straight at the stream size (16:9).
+  const pipHidden = app.power === 'pip' && document.hidden;
+  if (pipHidden) renderer.setPixelRatio(1);
+  const w = pipHidden ? pip.streamSize.w : window.innerWidth, h = pipHidden ? pip.streamSize.h : window.innerHeight;
   renderer.setSize(w, h, false);
+  app.needsRender = true;
   camera.aspect = w / h;
   // portrait phones: pull back so the garden fits
   camera.fov = w / h < 0.8 ? 55 : 40;
@@ -179,13 +196,18 @@ function resize() {
   for (const c of [weather.fallers, weather.snow, weather.flies]) c.uniforms.uScale.value = scale;
 }
 window.addEventListener('resize', resize);
+app.onPipResize = () => { if (app.power === 'pip' && document.hidden) resize(); };
 
 const clock = new THREE.Clock();
 let saveTimer = 0, simTime = 0;
 /** One simulation + render step. Driven by requestAnimationFrame, or by the PiP worker while hidden. */
+const audioEnv = (env, s) => ({ night: env?.night || 0, rain: env?.rain || 0, wind: s.weather === 'rain' ? 0.8 : 0.45, flow: s.water.flow });
+let sunShadowAt = 0, sunShadowPending = false;
 function step() {
-  const dt = app.paused ? 0 : Math.min(clock.getDelta(), 0.05);
-  if (app.paused) clock.getDelta();
+  const raw = Math.min(clock.getDelta(), 0.05);
+  // PiP's own pause button (app.paused) or the manual pause (app.userPaused) freeze the garden;
+  // sound keeps its own clock so the ambience carries on.
+  const dt = app.paused || app.userPaused ? 0 : raw;
   simTime += dt;
   const t = simTime;
   const s = store.s;
@@ -204,29 +226,98 @@ function step() {
     objects.update(dt, t, env, app.maxLights);
     weather.update(dt, t, env, s);
     gravel.update();
-    audio.update(dt, { night: env.night, rain: env.rain, wind: s.weather === 'rain' ? 0.8 : 0.45, flow: s.water.flow });
+    audio.update(raw, audioEnv(env, s));
     director.update(dt);
     if (s.settings.theme === 'garden') app.applyTheme?.();
-    if (env.shadowMoved || app.shadowDirty) { renderer.shadowMap.needsUpdate = true; app.shadowDirty = false; }
+    // Shadows re-render on demand. Outside the active mode, sun movement updates them at most twice a second.
+    if (env.shadowMoved) sunShadowPending = true;
+    const now = performance.now();
+    const sunDue = sunShadowPending && (app.power === 'active' || now - sunShadowAt > 500);
+    if (sunDue || app.shadowDirty) {
+      renderer.shadowMap.needsUpdate = true;
+      app.shadowDirty = false;
+      if (sunDue) { sunShadowPending = false; sunShadowAt = now; }
+    }
   }
   if (!director.active) controls.update();
   renderer.render(scene, camera);
   pip.capture(false, dt);
 }
-app.tick = step;
+/** A step unless paused with nothing to redraw (camera still, no edits). Used by rAF and the PiP worker. */
+function tick() {
+  if (app.userPaused && !app.needsRender) { clock.getDelta(); return false; }
+  app.needsRender = false;
+  step();
+  return true;
+}
+app.tick = tick;
+
+// ---------- power modes ----------
+// active: as configured · unfocused: window visible but not in use (30 fps, slightly lower res)
+// pip: picture in picture (24 fps) · hidden: nothing runs (rAF stops); only sound may tick.
+const MODE_CAP = { active: 0, unfocused: 30, pip: 24, hidden: 0 };
+function effectiveCap() {
+  const a = app.gfx?.fps || 0, b = MODE_CAP[app.power] || 0;
+  return a && b ? Math.min(a, b) : a || b;
+}
+let focused = document.hasFocus(), hovered = true;
+function updatePower() {
+  const p = pip.active ? 'pip' : document.hidden ? 'hidden' : !focused && !hovered ? 'unfocused' : 'active';
+  if (p === app.power) return;
+  const prev = app.power;
+  app.power = p;
+  perf.t0 = 0; perf.frames = 0; perf.low = 0; perf.high = 0;
+  app.powerScale = p === 'unfocused' ? 0.85 : 1;
+  if (app.gfx) app.applyPixelRatio(); else resize();
+  if (p === 'hidden') enterHidden();
+  else if (prev === 'hidden') leaveHidden();
+  clock.getDelta(); // the time away doesn't count: the garden picks up where it left off
+  app.needsRender = true;
+}
+app.updatePower = updatePower;
+document.addEventListener('visibilitychange', () => {
+  if (app.power === 'pip' && app.gfx) app.applyPixelRatio(); // switch between window-size and stream-size rendering
+  updatePower();
+});
+// While paused, any interaction with the 3D view asks for a redraw.
+for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'wheel']) canvas.addEventListener(ev, () => { app.needsRender = true; }, { passive: true });
+window.addEventListener('focus', () => { focused = true; updatePower(); });
+window.addEventListener('blur', () => { focused = false; updatePower(); });
+// Hovering the page counts as in use (a garden on a second monitor wakes up under the mouse).
+document.addEventListener('pointermove', () => { if (!hovered) { hovered = true; updatePower(); } }, { passive: true });
+document.documentElement.addEventListener('pointerleave', () => { hovered = false; updatePower(); });
+
+// Hidden tab: either keep the ambience going with a cheap 4x/second audio-only tick, or pause it.
+let audioAt = 0;
+const audioTicker = makeTicker(() => {
+  if (app.power !== 'hidden' || !store.s) return;
+  const now = performance.now();
+  audio.update((now - audioAt) / 1000, audioEnv(app.env, store.s));
+  audioAt = now;
+});
+function enterHidden() {
+  if (!audio.enabled || !store.s) return;
+  if (store.s.settings.bgSound === 'pause') audio.pauseBackground();
+  else { audioAt = performance.now(); audioTicker.start(250); }
+}
+function leaveHidden() {
+  audioTicker.stop();
+  audio.resumeBackground();
+}
 
 // Frame-rate cap: skip animation frames until the interval has passed (keeps the average rate exact).
 let nextFrame = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const cap = app.gfx?.fps || 0;
+  if (app.power === 'hidden') return; // (rAF normally stops by itself in hidden tabs)
+  if (app.power === 'pip' && document.hidden) return; // the PiP worker drives frames
+  const cap = effectiveCap();
   if (cap) {
     const interval = 1000 / cap;
     if (now < nextFrame - 1.5) return;
     nextFrame = Math.max(nextFrame + interval, now);
   }
-  step();
-  monitor(now);
+  if (tick()) monitor(now);
 }
 
 // Dynamic resolution: measure FPS each second; lower the render scale when frames are slow,
@@ -243,7 +334,8 @@ function monitor(now) {
   const g = app.gfx;
   if (!g) return;
   if (g.showFps) fpsEl.textContent = `${Math.round(perf.fps)} fps · ${Math.round(renderer.getPixelRatio() * 100)}% res`;
-  if (g.scale !== 'auto' || now < perf.settleUntil) return;
+  // Only tune resolution in normal use: capped modes and pause would read as "too slow".
+  if (g.scale !== 'auto' || now < perf.settleUntil || app.power !== 'active' || app.userPaused) return;
   const target = (g.fps || 60) * 0.88;
   if (perf.fps < target) { perf.low++; perf.high = 0; } else { perf.high++; perf.low = 0; }
   if (perf.low >= 2 && perf.dropFps && perf.fps < perf.dropFps * 1.08) {
@@ -266,7 +358,6 @@ function monitor(now) {
     perf.high = 0;
   }
 }
-document.addEventListener('visibilitychange', () => { perf.t0 = 0; perf.frames = 0; });
 
 window.addEventListener('pagehide', () => store.s && saveNow(store.s));
 document.addEventListener('visibilitychange', () => { if (document.hidden && store.s) saveNow(store.s); });

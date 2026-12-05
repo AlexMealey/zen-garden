@@ -1,9 +1,11 @@
 // Picture-in-picture: the 3D view is copied into a 16:9 canvas each frame, streamed into a
 // <video>, and that video is popped out. While the tab is hidden, requestAnimationFrame stops,
-// so a tiny worker keeps ticking the render loop.
+// so a tiny worker keeps ticking the render loop. While the tab is hidden the scene is rendered
+// straight at the stream size (see main.js resize), instead of full window size and then shrunk.
 import { fmtHour } from './util.js';
+import { makeTicker } from './ticker.js';
 
-const W = 960, H = 540, FPS = 30;
+const W = 960, H = 540, FPS = 24; // the drifting camera is slow; 24 fps is smooth and cheaper than 30
 const SEASON_NAME = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
 
 export class PiP {
@@ -23,6 +25,21 @@ export class PiP {
     this.video.addEventListener('pause', () => { if (this.active) app.paused = true; });
     this.video.addEventListener('play', () => { app.paused = false; });
     this.metaTimer = 0;
+    this.streamSize = { w: W, h: H };
+    // Keep rendering while the tab is in the background (rAF stops there).
+    this.ticker = makeTicker(() => { if (this.active && document.hidden) app.tick(); });
+  }
+
+  /** Match the stream to the floating window's size (in device pixels), capped at 960x540, 16:9. */
+  sizeFromWindow() {
+    const win = this.win;
+    if (!win || !win.width) return;
+    const w = Math.max(320, Math.min(W, Math.round(win.width * (window.devicePixelRatio || 1))));
+    const h = Math.round((w * 9) / 16);
+    if (w === this.streamSize.w && h === this.streamSize.h) return;
+    this.streamSize = { w, h };
+    this.canvas.width = w; this.canvas.height = h;
+    this.app.onPipResize?.();
   }
 
   async open() {
@@ -33,19 +50,18 @@ export class PiP {
     if (!this.stream) this.stream = this.canvas.captureStream(FPS);
     this.video.srcObject = this.stream;
     await this.video.play();
-    await this.video.requestPictureInPicture();
+    this.win = await this.video.requestPictureInPicture();
+    this.win?.addEventListener?.('resize', () => this.sizeFromWindow());
     this.active = true;
+    this.sizeFromWindow();
+    app.updatePower?.();
 
     // Make it feel like a film: drifting camera and the day passing.
     this.restoreAuto = s.sky.auto;
     if (!s.sky.auto) { s.sky.auto = true; app.store.changed('sky', 'pip'); }
     app.director.start();
 
-    // Keep rendering while the tab is in the background.
-    const src = `let id; onmessage = (e) => { clearInterval(id); if (e.data) id = setInterval(() => postMessage(0), e.data); };`;
-    this.worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    this.worker.onmessage = () => { if (document.hidden) app.tick(); };
-    this.worker.postMessage(Math.round(1000 / FPS));
+    this.ticker.start(1000 / FPS);
 
     if ('mediaSession' in navigator) {
       navigator.mediaSession.setActionHandler('nexttrack', () => app.director.next());
@@ -65,8 +81,9 @@ export class PiP {
     if (!this.active) return;
     this.active = false;
     this.app.paused = false;
-    this.worker?.terminate();
-    this.worker = null;
+    this.ticker.stop();
+    this.win = null;
+    this.app.updatePower?.();
     this.video.pause();
     const s = this.app.store.s;
     if (!this.restoreAuto && s.sky.auto) { s.sky.auto = false; this.app.store.changed('sky', 'pip'); }
@@ -80,10 +97,10 @@ export class PiP {
   capture(force = false, dt = 0) {
     if (!this.active && !force) return;
     const src = this.app.renderer.domElement;
-    const sw = src.width, sh = src.height;
-    const scale = Math.max(W / sw, H / sh);
-    const cw = W / scale, ch = H / scale;
-    this.ctx.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, W, H);
+    const sw = src.width, sh = src.height, { w: W2, h: H2 } = this.streamSize;
+    const scale = Math.max(W2 / sw, H2 / sh); // cover-crop (1:1 when rendered at stream size)
+    const cw = W2 / scale, ch = H2 / scale;
+    this.ctx.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, W2, H2);
     this.metaTimer += dt;
     if (this.metaTimer > 5) { this.metaTimer = 0; this.updateMeta(); }
   }
