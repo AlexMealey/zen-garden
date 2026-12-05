@@ -9,29 +9,66 @@ const PALETTES = {
   fireflies: ['#ffe68a', '#fff3b0'],
 };
 
-/** A CPU-animated point cloud with per-point colour, size, phase and optional blinking. */
+// Particle motion runs entirely in the vertex shader: each point stores a random start position
+// and phase, and its current position is a formula of time. The CPU only advances a few scalars
+// (fall distance, drift) and the fade, so nothing is re-uploaded per frame.
+const BOX_LO = [-HALF - 2, 0, -HALF - 2], BOX_SIZE = [2 * HALF + 4, 7, 2 * HALF + 4];
+const FLY_LO = [-HALF + 0.5, 0.2, -HALF + 0.5], FLY_SIZE = [2 * HALF - 1, 1.4, 2 * HALF - 1];
+
+const MOTION = {
+  // petals / leaves: sway sideways while falling, drift with the breeze
+  fall: `
+    float ph = aPhase * 20.0;
+    p.y -= uFall * (0.7 + aPhase * 0.6);
+    p.x += uDrift + (aPhase - 0.5) * 0.2 * uFall + sin(uTime * 0.9 + ph) * 0.28;
+    p.z += (fract(aPhase * 7.31) - 0.5) * 0.2 * uFall + sin(uTime * 0.7 + ph) * 0.28;
+    p = uLo + mod(p - uLo, uSize);`,
+  snow: `
+    float ph = aPhase * 30.0;
+    p.y -= uFall * (0.45 + aPhase * 0.4);
+    p.x += sin(uTime * 0.6 + ph) * 0.25;
+    p.z += sin(uTime * 0.5 + ph) * 0.3;
+    p = uLo + mod(p - uLo, uSize);`,
+  // fireflies wander around their home point
+  fly: `
+    float ph = aPhase * 50.0;
+    p.x += sin(uTime * 0.4 + ph) * 0.45 + sin(uTime * 0.23 + ph * 2.0) * 0.25;
+    p.y += sin(uTime * 0.6 + ph * 1.3) * 0.13;
+    p.z += cos(uTime * 0.35 + ph * 0.7) * 0.45 + cos(uTime * 0.19 + ph * 3.0) * 0.25;`,
+};
+
+/** A GPU-animated point cloud with per-point colour, size, phase and optional blinking. */
 class Cloud {
-  constructor(scene, count, { additive = false, blink = false, size = 1, shape = 0 } = {}) {
+  constructor(scene, count, { additive = false, blink = false, size = 1, shape = 0, motion = 'fall', lo = BOX_LO, box = BOX_SIZE } = {}) {
     this.count = count;
-    this.pos = new Float32Array(count * 3);
-    this.vel = new Float32Array(count * 3);
+    const pos = new Float32Array(count * 3);
     const col = new Float32Array(count * 3), ph = new Float32Array(count), sz = new Float32Array(count);
-    for (let i = 0; i < count; i++) { ph[i] = Math.random(); sz[i] = (0.6 + Math.random() * 0.8) * size; }
+    for (let i = 0; i < count; i++) {
+      for (let k = 0; k < 3; k++) pos[i * 3 + k] = lo[k] + Math.random() * box[k];
+      ph[i] = Math.random(); sz[i] = (0.6 + Math.random() * 0.8) * size;
+    }
     this.geo = new THREE.BufferGeometry();
-    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    this.geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
     this.geo.setAttribute('aPhase', new THREE.BufferAttribute(ph, 1));
     this.geo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
-    this.col = col; this.ph = ph;
-    this.uniforms = { uTime: globalUniforms.uTime, uOpacity: { value: 0 }, uScale: { value: 300 }, uBlink: { value: blink ? 1 : 0 }, uShape: { value: shape }, uLight: { value: 1 } };
+    this.col = col;
+    this.uniforms = {
+      uTime: globalUniforms.uTime, uOpacity: { value: 0 }, uScale: { value: 300 }, uBlink: { value: blink ? 1 : 0 },
+      uShape: { value: shape }, uLight: { value: 1 }, uFall: { value: 0 }, uDrift: { value: 0 },
+      uLo: { value: new THREE.Vector3(...lo) }, uSize: { value: new THREE.Vector3(...box) },
+    };
     this.mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms, transparent: true, // uLight dims unlit particles at night
- depthWrite: false,
+      depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: `attribute vec3 aColor; attribute float aPhase; attribute float aSize;
-        uniform float uScale, uTime, uBlink; varying vec3 vColor; varying float vAlpha; varying float vRot;
+        uniform float uScale, uTime, uBlink, uFall, uDrift; uniform vec3 uLo, uSize;
+        varying vec3 vColor; varying float vAlpha; varying float vRot;
         void main(){
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vec3 p = position;
+          ${MOTION[motion]}
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
           gl_PointSize = aSize * uScale / -mv.z;
           vColor = aColor;
@@ -74,29 +111,52 @@ class Cloud {
   }
 }
 
-const rand = (a, b) => a + Math.random() * (b - a);
-
 export class Weather {
   constructor(scene) {
     this.scene = scene;
-    this.fallers = new Cloud(scene, 260, { size: 0.09, shape: 1 });
+    this.fallers = new Cloud(scene, 260, { size: 0.09, shape: 1, motion: 'fall' });
     this.fallers.setPalette(PALETTES.petals);
-    this.snow = new Cloud(scene, 900, { size: 0.06 });
+    this.snow = new Cloud(scene, 900, { size: 0.06, motion: 'snow' });
     this.snow.setPalette(PALETTES.snow);
-    this.flies = new Cloud(scene, 70, { size: 0.12, additive: true, blink: true });
+    this.flies = new Cloud(scene, 70, { size: 0.12, additive: true, blink: true, motion: 'fly', lo: FLY_LO, box: FLY_SIZE });
     this.flies.setPalette(PALETTES.fireflies);
-    for (const c of [this.fallers, this.snow]) for (let i = 0; i < c.count; i++) this.respawn(c, i, true);
-    for (let i = 0; i < this.flies.count; i++) this.respawnFly(i);
 
-    // Rain: short line segments
+    // Rain: short slanted line segments, falling in the vertex shader. Each segment's two
+    // vertices share a start point; aEnd picks the bottom (0) or top (1) end.
     this.rainCount = 900;
-    this.rainPos = new Float32Array(this.rainCount * 6);
+    const n = this.rainCount;
+    const start = new Float32Array(n * 6), end = new Float32Array(n * 2);
+    const lo = [-HALF - 3, 0, -HALF - 3], size = [2 * HALF + 6, 10, 2 * HALF + 6];
+    for (let i = 0; i < n; i++) {
+      const x = lo[0] + Math.random() * size[0], y = Math.random() * size[1], z = lo[2] + Math.random() * size[2];
+      start.set([x, y, z, x, y, z], i * 6);
+      end[i * 2 + 1] = 1;
+    }
     const rg = new THREE.BufferGeometry();
-    rg.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
-    this.rainMat = new THREE.LineBasicMaterial({ color: '#b8c6d4', transparent: true, opacity: 0, depthWrite: false });
+    rg.setAttribute('position', new THREE.BufferAttribute(start, 3));
+    rg.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
+    this.rainUniforms = {
+      uFall: { value: 0 }, uOpacity: { value: 0 }, uColor: { value: new THREE.Color('#b8c6d4') },
+      uLo: { value: new THREE.Vector3(...lo) }, uSize: { value: new THREE.Vector3(...size) },
+    };
+    this.rainMat = new THREE.ShaderMaterial({
+      uniforms: this.rainUniforms, transparent: true, depthWrite: false,
+      vertexShader: `attribute float aEnd; uniform float uFall; uniform vec3 uLo, uSize;
+        void main(){
+          vec3 p = position;
+          float y = mod(p.y - uFall, uSize.y);
+          p.x = uLo.x + mod(p.x - uLo.x + (uSize.y - y) * 0.044, uSize.x);   // slight wind slant
+          p.y = y + aEnd * 0.28;
+          p.x += aEnd * 0.02; p.z += aEnd * 0.02;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }`,
+      fragmentShader: `uniform vec3 uColor; uniform float uOpacity;
+        void main(){ gl_FragColor = vec4(uColor, uOpacity);
+          #include <colorspace_fragment>
+        }`,
+    });
     this.rain = new THREE.LineSegments(rg, this.rainMat);
     this.rain.frustumCulled = false;
-    for (let i = 0; i < this.rainCount; i++) this.respawnRain(i, true);
     scene.add(this.rain);
 
     this.season = 'spring';
@@ -120,21 +180,6 @@ export class Weather {
     this.rain.geometry.setDrawRange(0, Math.round(this.rainCount * q) * 2);
   }
 
-  respawn(c, i, initial) {
-    const p = c.pos, v = c.vel, k = i * 3;
-    p[k] = rand(-HALF - 2, HALF + 2); p[k + 1] = initial ? rand(0, 6) : rand(5, 7); p[k + 2] = rand(-HALF - 2, HALF + 2);
-    v[k] = rand(-0.1, 0.1); v[k + 1] = 0; v[k + 2] = rand(-0.1, 0.1);
-  }
-  respawnFly(i) {
-    const p = this.flies.pos, k = i * 3;
-    p[k] = rand(-HALF + 0.5, HALF - 0.5); p[k + 1] = rand(0.2, 1.6); p[k + 2] = rand(-HALF + 0.5, HALF - 0.5);
-  }
-  respawnRain(i, initial) {
-    const p = this.rainPos, k = i * 6;
-    const x = rand(-HALF - 3, HALF + 3), z = rand(-HALF - 3, HALF + 3), y = initial ? rand(0, 9) : rand(8, 10);
-    p[k] = x; p[k + 1] = y; p[k + 2] = z; p[k + 3] = x + 0.02; p[k + 4] = y + 0.28; p[k + 5] = z + 0.02;
-  }
-
   /** Returns the target snow cover so materials can follow. */
   update(dt, t, env, s) {
     const ambience = s.ambience;
@@ -142,62 +187,30 @@ export class Weather {
     const night = env.night;
     this.fallers.uniforms.uLight.value = this.snow.uniforms.uLight.value = 1 - night * 0.72 - env.rain * 0.3;
 
-    // Petals / leaves
+    // Petals / leaves (only scalars advance here; positions are computed in the shader)
     const fallTarget = ambience && (season === 'spring' || season === 'autumn') && weather !== 'snow' ? (weather === 'rain' ? 0.3 : 1) : 0;
     if (this.fallers.fade(fallTarget, dt)) {
-      const c = this.fallers, p = c.pos, v = c.vel;
-      const fallSpeed = season === 'autumn' ? 0.42 : 0.26;
-      for (let i = 0; i < c.count; i++) {
-        const k = i * 3, ph = c.ph[i] * 20;
-        p[k] += (v[k] + Math.sin(t * 0.9 + ph) * 0.25 + 0.12) * dt;
-        p[k + 1] -= fallSpeed * (0.7 + c.ph[i] * 0.6) * dt;
-        p[k + 2] += (v[k + 2] + Math.cos(t * 0.7 + ph) * 0.2) * dt;
-        if (p[k + 1] < 0.01) this.respawn(c, i, false);
-      }
-      c.geo.attributes.position.needsUpdate = true;
+      const u = this.fallers.uniforms;
+      u.uFall.value = (u.uFall.value + (season === 'autumn' ? 0.42 : 0.26) * dt) % 7000;
+      u.uDrift.value = (u.uDrift.value + 0.12 * dt) % 1400;
     }
 
     // Snow
     if (this.snow.fade(weather === 'snow' ? 1 : 0, dt)) {
-      const c = this.snow, p = c.pos;
-      for (let i = 0; i < c.count; i++) {
-        const k = i * 3, ph = c.ph[i] * 30;
-        p[k] += Math.sin(t * 0.6 + ph) * 0.15 * dt;
-        p[k + 1] -= (0.45 + c.ph[i] * 0.4) * dt;
-        p[k + 2] += Math.cos(t * 0.5 + ph) * 0.15 * dt;
-        if (p[k + 1] < 0) this.respawn(c, i, false);
-      }
-      c.geo.attributes.position.needsUpdate = true;
+      const u = this.snow.uniforms;
+      u.uFall.value = (u.uFall.value + dt) % 7000;
     }
 
     // Fireflies on warm nights
     const flyTarget = ambience && season !== 'winter' && weather === 'clear' ? smoothstep(0.3, 0.8, night) * (season === 'summer' ? 1 : 0.6) : 0;
-    if (this.flies.fade(flyTarget, dt, 0.4)) {
-      const c = this.flies, p = c.pos;
-      for (let i = 0; i < c.count; i++) {
-        const k = i * 3, ph = c.ph[i] * 50;
-        p[k] += Math.sin(t * 0.4 + ph) * 0.18 * dt;
-        p[k + 1] += Math.sin(t * 0.6 + ph * 1.3) * 0.08 * dt;
-        p[k + 2] += Math.cos(t * 0.35 + ph * 0.7) * 0.18 * dt;
-        if (Math.abs(p[k]) > HALF || Math.abs(p[k + 2]) > HALF || p[k + 1] < 0.1 || p[k + 1] > 2) this.respawnFly(i);
-      }
-      c.geo.attributes.position.needsUpdate = true;
-    }
+    this.flies.fade(flyTarget, dt, 0.4);
 
     // Rain
+    const ru = this.rainUniforms;
     const rainTarget = weather === 'rain' ? 0.45 : 0;
-    this.rainMat.opacity += (rainTarget - this.rainMat.opacity) * Math.min(1, dt * 0.8);
-    this.rain.visible = this.rainMat.opacity > 0.01;
-    if (this.rain.visible) {
-      const p = this.rainPos;
-      for (let i = 0; i < this.rainCount; i++) {
-        const k = i * 6;
-        p[k + 1] -= 9 * dt; p[k + 4] -= 9 * dt;
-        p[k] += 0.4 * dt; p[k + 3] += 0.4 * dt;
-        if (p[k + 1] < 0) this.respawnRain(i, false);
-      }
-      this.rain.geometry.attributes.position.needsUpdate = true;
-    }
+    ru.uOpacity.value += (rainTarget - ru.uOpacity.value) * Math.min(1, dt * 0.8);
+    this.rain.visible = ru.uOpacity.value > 0.01;
+    if (this.rain.visible) ru.uFall.value = (ru.uFall.value + 9 * dt) % 10000;
 
     // Snow cover on surfaces
     const coverTarget = weather === 'snow' ? 1 : weather === 'rain' ? 0 : season === 'winter' ? 0.6 : 0;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CATALOG } from './layout.js';
-import { mat, rockGeometry, rngFor, range, withSnow, faceShade, disposeTree, mergeStatic } from './util.js';
+import { mat, rockGeometry, rngFor, range, withSnow, faceShade, disposeTree, mergeStatic, globalUniforms } from './util.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
 const SEASONAL = {
@@ -15,6 +15,26 @@ function seasonalMat(kind) {
   return withSnow(new THREE.MeshStandardMaterial({ color: SEASONAL[kind].spring, flatShading: true, roughness: 0.9, vertexColors: kind !== 'flower' }), 1);
 }
 
+// Bamboo sway runs in the vertex shader: each stalk's vertices carry a phase (aSway), and the
+// stalk leans by its height times a small angle. Flat shading takes normals from derivatives,
+// so the lean needs no normal update. (The shadow keeps the resting pose; sway is too small to see there.)
+const wind = { value: 1 };
+function swayMat(base) {
+  const m = base.clone();
+  m.userData.sway = true;
+  m.onBeforeCompile = (sh, r) => {
+    base.onBeforeCompile(sh, r);
+    sh.uniforms.uTime = globalUniforms.uTime;
+    sh.uniforms.uWind = wind;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aSway;\nuniform float uTime, uWind;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        transformed.xz += vec2(cos(aSway * 3.1), sin(aSway * 3.1)) * position.y * sin(uTime * 0.9 + aSway) * 0.025 * uWind;`);
+  };
+  m.customProgramCacheKey = () => 'snow-sway';
+  return m;
+}
+
 export class Objects {
   constructor(scene) {
     this.group = new THREE.Group();
@@ -22,10 +42,10 @@ export class Objects {
     scene.add(this.group);
     this.byId = new Map();
     this.lanterns = [];
-    this.swayers = [];
     this.selectedId = null;
     this.seasonMats = {};
     for (const k of Object.keys(SEASONAL)) this.seasonMats[k] = seasonalMat(k);
+    this.swayMats = { bamboo: swayMat(this.seasonMats.bamboo), shrub: swayMat(this.seasonMats.shrub) };
     this.lanternGlow = new THREE.MeshStandardMaterial({ color: '#fff4dc', emissive: '#ffb055', emissiveIntensity: 0, flatShading: true });
     this.lights = [];
     for (let i = 0; i < 4; i++) {
@@ -77,7 +97,6 @@ export class Objects {
     }
     for (const id of [...this.byId.keys()]) if (!seen.has(id)) this.remove(id);
     this.lanterns = [...this.byId.values()].filter((e) => e.data.type === 'lantern');
-    this.swayers = [...this.byId.values()].filter((e) => e.mesh.userData.sway);
     this.updateRing();
   }
 
@@ -116,6 +135,7 @@ export class Objects {
       const c = SEASONAL[k][season];
       if (c) m.color.set(c);
     }
+    for (const [k, m] of Object.entries(this.swayMats)) m.color.copy(this.seasonMats[k].color);
     for (const e of this.byId.values()) {
       e.mesh.traverse((o) => {
         if (o.userData.kind === 'maple') o.visible = !!SEASONAL.maple[season];
@@ -142,9 +162,7 @@ export class Objects {
         l.position.set(e.data.x, 0.75 * (e.data.s || 1), e.data.z);
       } else l.intensity = 0;
     });
-    for (const e of this.swayers) {
-      for (const s of e.mesh.userData.sway) s.rotation.z = Math.sin(t * 0.9 + s.userData.ph) * 0.025 * (1 + env.rain);
-    }
+    wind.value = 1 + env.rain; // bamboo sways in its vertex shader
   }
 
   // ---------- builders ----------
@@ -233,7 +251,6 @@ export class Objects {
         break;
       }
       case 'bamboo': {
-        g.userData.sway = [];
         const n = 5 + Math.floor(rng() * 4);
         for (let i = 0; i < n; i++) {
           const stalk = new THREE.Group();
@@ -248,7 +265,7 @@ export class Objects {
             node.translate(0, s * 0.35 + 0.34, 0);
             geos.push(node);
           }
-          const sm = new THREE.Mesh(faceShade(mergeGeometries(geos), rng, [1, 1, 1], 0.12), this.seasonMats.bamboo);
+          const sm = new THREE.Mesh(faceShade(mergeGeometries(geos), rng, [1, 1, 1], 0.12), this.swayMats.bamboo);
           sm.castShadow = true;
           stalk.add(sm);
           const lv = [];
@@ -258,17 +275,16 @@ export class Objects {
             leaf.translate(range(rng, -0.12, 0.12), h - range(rng, 0, 0.6), range(rng, -0.12, 0.12));
             lv.push(faceShade(leaf, rng, [1, 1, 1], 0.3));
           }
-          const lm = new THREE.Mesh(mergeGeometries(lv), this.seasonMats.shrub);
+          const lm = new THREE.Mesh(mergeGeometries(lv), this.swayMats.shrub);
           lm.userData.seeThrough = true;
           lm.castShadow = true;
           stalk.add(lm);
           const a = rng() * Math.PI * 2, d = rng() * 0.32;
           stalk.position.set(Math.cos(a) * d, 0, Math.sin(a) * d);
           stalk.rotation.set(range(rng, -0.06, 0.06), rng() * 6, 0);
-          stalk.userData.ph = rng() * 6;
-          stalk.userData.noMerge = true; // sways, so it stays a separate mesh
+          const ph = rng() * 6; // same draw order as before, so existing bamboo keeps its layout
+          for (const m of [sm, lm]) m.geometry.setAttribute('aSway', new THREE.BufferAttribute(new Float32Array(m.geometry.attributes.position.count).fill(ph), 1));
           g.add(stalk);
-          g.userData.sway.push(stalk);
         }
         break;
       }
