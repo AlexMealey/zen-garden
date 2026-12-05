@@ -21,7 +21,7 @@ export function mergeStatic(root, { remove = true } = {}) {
       const key = `${mt.uuid}|${o.castShadow}|${o.receiveShadow}|${seeThrough}`;
       const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
       g.applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld));
-      const keep = ['position', 'normal', mt.vertexColors && 'color', mt.map && 'uv'];
+      const keep = ['position', 'normal', mt.vertexColors && 'color', mt.map && 'uv', mt.userData.sway && 'aSway'];
       for (const name of Object.keys(g.attributes)) if (!keep.includes(name)) g.deleteAttribute(name);
       if (!g.attributes.normal) g.computeVertexNormals();
       if (mt.vertexColors && !g.attributes.color) {

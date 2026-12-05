@@ -139,6 +139,8 @@ export class Courtyard {
     }
     // Everything here is static: one draw call per material instead of one per piece.
     mergeStatic(g);
+    // Nothing here ever moves: compute transforms once and skip them in every frame's matrix update.
+    g.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; });
   }
 
   setSeason(season) {

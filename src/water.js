@@ -3,6 +3,34 @@ import { POND, STREAM_PTS } from './layout.js';
 import { mat, rockGeometry, rngFor, range, mulberry32, mergeStatic } from './util.js';
 
 const SURF_Y = -0.07;
+const MAX_RIPPLES = 14;
+const RIPPLE_LIFE = 3.2;
+
+// Pond waves and ripples, computed per vertex on the GPU. Flat shading derives normals from
+// screen-space derivatives, so displacing here keeps the faceted sparkle.
+const POND_VERT_PARS = `
+  uniform float uWaterTime, uEdgeR;
+  uniform vec4 uRipples[${MAX_RIPPLES}];   // x, z, start time, strength (strength 0 = unused)
+`;
+const POND_VERT = `
+  #include <begin_vertex>
+  {
+    vec2 pq = position.xz;
+    float t = uWaterTime;
+    float h = 0.0;
+    if (length(pq) < uEdgeR) {            // outer ring stays pinned to the rim
+      h = 0.007 * sin(pq.x * 5.0 + t * 1.3) + 0.006 * sin(pq.y * 6.3 - t * 1.1) + 0.004 * sin((pq.x + pq.y) * 9.0 + t * 2.1);
+      for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+        vec4 r = uRipples[i];
+        float age = t - r.z;
+        if (r.w <= 0.0 || age < 0.0 || age > ${RIPPLE_LIFE.toFixed(1)}) continue;
+        float dd = distance(pq, r.xy) - age * 0.45;
+        if (dd > -0.25 && dd < 0.06) h += 0.022 * r.w * cos(dd * 28.0) * (1.0 - age / ${RIPPLE_LIFE.toFixed(1)}) * (1.0 + dd * 3.0);
+      }
+    }
+    transformed.y += h;
+  }
+`;
 // Water tints, parsed once (avoids allocating colours every frame)
 const C = {
   pondDay: new THREE.Color('#3c7d86'), pondNight: new THREE.Color('#183447'), pondGlow: new THREE.Color('#0b2a3a'),
@@ -30,7 +58,7 @@ export class Water {
   constructor(scene) {
     this.group = new THREE.Group();
     scene.add(this.group);
-    this.ripples = [];
+    this.nextRipple = 0;
     this.time = 0;
     this.flow = 1;
 
@@ -82,7 +110,7 @@ export class Water {
       g.add(m);
     }
 
-    // Surface: polar grid, animated on the CPU, flat shaded for a faceted sparkle
+    // Surface: polar grid, animated in the vertex shader, flat shaded for a faceted sparkle
     const rings = 10, segs = 44;
     const pos = [0, 0, 0], idx = [];
     for (let r = 1; r <= rings; r++) {
@@ -105,12 +133,22 @@ export class Water {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    this.surfBase = Float32Array.from(pos);
-    this.surfOuter = rings * segs + 1 - segs; // first index of outer ring
     this.surfMat = new THREE.MeshPhongMaterial({
       color: '#3c7d86', specular: '#ffffff', shininess: 90, flatShading: true, transparent: true, opacity: 0.68,
       emissive: '#000000', depthWrite: false, side: THREE.DoubleSide,
     });
+    this.pondUniforms = {
+      uWaterTime: { value: 0 },
+      uEdgeR: { value: ((rings - 0.5) / rings) * R * 1.01 },
+      uRipples: { value: Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    };
+    this.surfMat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, this.pondUniforms);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\n' + POND_VERT_PARS)
+        .replace('#include <begin_vertex>', POND_VERT);
+    };
+    this.surfMat.customProgramCacheKey = () => 'pond';
     this.surface = new THREE.Mesh(geo, this.surfMat);
     this.surface.position.y = SURF_Y;
     this.surface.renderOrder = 2;
@@ -253,8 +291,10 @@ export class Water {
   }
 
   addRipple(x, z, strength = 1) {
-    this.ripples.push({ x: x - POND.x, z: z - POND.z, t0: this.time, s: strength });
-    if (this.ripples.length > 14) this.ripples.shift();
+    // Ring buffer of uniform slots: the oldest ripple is replaced (they only last 3.2 s anyway).
+    const slot = this.pondUniforms.uRipples.value[this.nextRipple];
+    slot.set(x - POND.x, z - POND.z, this.time, strength);
+    this.nextRipple = (this.nextRipple + 1) % MAX_RIPPLES;
   }
 
   surfaceY() { return SURF_Y; }
@@ -268,26 +308,8 @@ export class Water {
       const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * POND.r * 0.92;
       this.addRipple(POND.x + Math.cos(a) * d, POND.z + Math.sin(a) * d, 0.5);
     }
-    this.ripples = this.ripples.filter((r) => t - r.t0 < 3.2);
-
-    const p = this.surface.geometry.attributes.position;
-    const b = this.surfBase;
-    for (let i = 0; i < p.count; i++) {
-      const x = b[i * 3], z = b[i * 3 + 2];
-      let h = 0;
-      if (i < this.surfOuter) {
-        h = 0.007 * Math.sin(x * 5.0 + t * 1.3) + 0.006 * Math.sin(z * 6.3 - t * 1.1) + 0.004 * Math.sin((x + z) * 9 + t * 2.1);
-        for (const r of this.ripples) {
-          const d = Math.hypot(x - r.x, z - r.z);
-          const age = t - r.t0;
-          const front = age * 0.45;
-          const dd = d - front;
-          if (dd > -0.25 && dd < 0.06) h += 0.022 * r.s * Math.cos(dd * 28) * (1 - age / 3.2) * (1 + dd * 3);
-        }
-      }
-      p.setY(i, h);
-    }
-    p.needsUpdate = true;
+    // Waves and ripples run in the vertex shader; the CPU only hands over time and the ripple list.
+    this.pondUniforms.uWaterTime.value = t;
 
     // Water tint follows the sky
     const night = env.night;
