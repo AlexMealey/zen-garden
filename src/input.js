@@ -348,12 +348,12 @@ export function setupInput(app) {
     else if (k === 'escape' && app.director?.active) app.director.stop(true);
     else if (k === 'c') app.ui?.toggleDrift();
     else if (k === 'v') app.ui?.mode('view');
-    else if (k === 'r' && app.mode !== 'place') app.ui?.mode('rake');
+    else if (k === 'g') app.ui?.mode('rake'); // W A S D Q E R F move the camera (main.js)
     else if (k === 'b') app.ui?.mode('shape');
     else if (k === 'p') app.ui?.mode('place');
     else if (app.mode === 'place' && app.selectedObj != null && app.selectedObj !== 'tree') {
       if (k === 'delete' || k === 'backspace') app.ui?.deleteSelected();
-      else if (k === 'r' || k === 'q' || k === 'e') app.ui?.rotateSelected(k === 'q' ? -0.3927 : 0.3927);
+      else if (k === 'z' || k === 'x') app.ui?.rotateSelected(k === 'z' ? -0.3927 : 0.3927);
     }
   });
 

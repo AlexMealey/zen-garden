@@ -254,7 +254,7 @@ export function setupUI(app) {
             onInput: (v) => { o.len = v; live('objects'); }, onChange: () => done() }) : null,
           o.type === 'bridge' ? slider('Width', o.w || 0.62, { min: 0.4, max: 1, step: 0.02, fmt: (v) => Math.round(v * 100) + ' cm',
             onInput: (v) => { o.w = v; live('objects'); }, onChange: () => done() }) : null,
-          note('Shift + scroll or Q / E also rotates it. Delete removes it.'),
+          note('Shift + scroll or Z / X also rotates it. Delete removes it.'),
         )));
     } else if (id === 'tree') {
       kids.push(section('Selected', h('div', { class: 'selbox' }, h('h4', {}, 'Bonsai'),
