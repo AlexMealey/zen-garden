@@ -130,7 +130,7 @@ export class Koi {
         tx = best.position.x - POND.x; tz = best.position.z - POND.z; urgency = 1;
         if (bd < 0.07) {
           best.userData.eaten = true;
-          water.addRipple(best.position.x, best.position.z, 0.6);
+          water.addRipple(best.position.x, best.position.z, 0.12); // tiny nibble ring
         }
       } else {
         f.retarget -= dt;

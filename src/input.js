@@ -228,7 +228,7 @@ export function setupInput(app) {
     const hit = water.hit(ray);
     if (hit) {
       koi.feed(hit.point.x, hit.point.z, water.surfaceY());
-      water.addRipple(hit.point.x, hit.point.z, 1);
+      water.addRipple(hit.point.x, hit.point.z, 0.3); // gentle plop; strong ripples hide the koi
     }
   }
 
