@@ -58,7 +58,7 @@ export class Objects {
       }
       e.mesh.position.set(o.x, 0, o.z);
       e.mesh.rotation.y = o.r || 0;
-      e.mesh.scale.setScalar(o.s || 1);
+      e.mesh.scale.set(...scaleFor(o));
       e.data = o;
     }
     for (const id of [...this.byId.keys()]) if (!seen.has(id)) this.remove(id);
@@ -89,7 +89,7 @@ export class Objects {
 
   /** Raycast to an object id (or null). */
   pick(raycaster) {
-    const hit = raycaster.intersectObject(this.group, true)[0];
+    const hit = raycaster.intersectObject(this.group, true).find((h) => !h.object.userData.seeThrough);
     if (!hit) return null;
     let o = hit.object;
     while (o && o.userData.objId == null) o = o.parent;
@@ -238,6 +238,7 @@ export class Objects {
             lv.push(faceShade(leaf, rng, [1, 1, 1], 0.3));
           }
           const lm = new THREE.Mesh(mergeGeometries(lv), this.seasonMats.shrub);
+          lm.userData.seeThrough = true;
           lm.castShadow = true;
           stalk.add(lm);
           const a = rng() * Math.PI * 2, d = rng() * 0.32;
@@ -259,7 +260,7 @@ export class Objects {
           b.translate(0, range(rng, 0.7, 1.0), 0);
           br.push(b);
         }
-        add(new THREE.Mesh(mergeGeometries(br), mat('#5d4434')));
+        add(new THREE.Mesh(mergeGeometries(br), mat('#5d4434'))).userData.seeThrough = true;
         const parts = [];
         for (let i = 0; i < 7; i++) {
           const b = new THREE.IcosahedronGeometry(range(rng, 0.22, 0.34), 0);
@@ -269,6 +270,7 @@ export class Objects {
         }
         const crown = add(new THREE.Mesh(mergeGeometries(parts), this.seasonMats.maple));
         crown.userData.kind = 'maple';
+        crown.userData.seeThrough = true;
         crown.visible = !!SEASONAL.maple[this.season];
         break;
       }
@@ -309,6 +311,21 @@ export class Objects {
         break;
       }
     }
+    // Rest the object on the ground: whatever the geometry's shape, its lowest point ends up at
+    // y = 0 (rocks sink in a little so they look set into the gravel, not dropped onto it).
+    const box = new THREE.Box3().setFromObject(g);
+    const sink = EMBED[o.type] || 0;
+    for (const c of g.children) c.position.y -= box.min.y + sink;
     return g;
   }
 }
+
+/** How far (m) each object type sinks into the gravel. */
+const EMBED = { rock: 0.05, boulder: 0.06, slab: 0.03, moss: 0.04, basin: 0.03, stone: -0.004 };
+
+/** Flat things keep their thickness when resized: only their footprint changes. */
+const FLAT = new Set(['stone']);
+export const scaleFor = (o) => {
+  const s = o.s || 1;
+  return FLAT.has(o.type) ? [s, 1, s] : [s, s, s];
+};

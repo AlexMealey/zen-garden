@@ -267,8 +267,11 @@ export class Bonsai {
     return hit ? hit.object.userData.branch : null;
   }
 
+  /** True when the ray hits the tree's base (plinth, pot or lower trunk). The canopy is see-through for
+   *  taps so you can place things or rake behind the tree. */
   hitsTree(raycaster) {
-    return raycaster.intersectObject(this.root, true).length > 0;
+    return raycaster.intersectObject(this.root, true)
+      .some((h) => h.object.material.visible !== false && !this.foliage.includes(h.object) && h.point.y < this.potTop + 0.45);
   }
 
   select(g) {

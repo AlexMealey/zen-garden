@@ -116,7 +116,7 @@ export class Courtyard {
       } else {
         const c = new THREE.Mesh(rockGeometry(i * 7 + 1, 1, 0.85, 0.25), this.treeMats[i % 3]);
         c.scale.setScalar(1.3);
-        c.position.y = 2.4;
+        c.position.y = 1.95; // crown base (~0.2 below centre) overlaps the 1.8 m trunk top
         const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.8, 5), trunk);
         tr.position.y = 0.9;
         t.add(c, tr);
