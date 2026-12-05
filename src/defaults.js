@@ -1,6 +1,6 @@
 import { straightLines, rockRipples } from './patterns.js';
+import { gfxFrom, detectPreset } from './gfx.js';
 
-const isSmall = () => typeof matchMedia !== 'undefined' && matchMedia('(max-width: 720px)').matches;
 
 export function defaultState({ withStrokes = true } = {}) {
   let id = 1;
@@ -41,7 +41,7 @@ export function defaultState({ withStrokes = true } = {}) {
     ambience: true,
     nextId: 0,
     settings: {
-      quality: isSmall() ? 'low' : 'high', sound: false, volume: 0.6,
+      gfx: gfxFrom(detectPreset()), sound: false, volume: 0.6,
       theme: 'system',                 // system | light | dark | garden (follows day and night)
       drift: { len: 20, hideUI: true }, // auto camera: seconds per shot, fade controls when idle
       rake: { tool: 'rake', w: 0.6, n: 5, rings: 4 },

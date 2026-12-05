@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { POND, STREAM_PTS } from './layout.js';
-import { mat, rockGeometry, rngFor, range, mulberry32 } from './util.js';
+import { mat, rockGeometry, rngFor, range, mulberry32, mergeStatic } from './util.js';
 
 const SURF_Y = -0.07;
+// Water tints, parsed once (avoids allocating colours every frame)
+const C = {
+  pondDay: new THREE.Color('#3c7d86'), pondNight: new THREE.Color('#183447'), pondGlow: new THREE.Color('#0b2a3a'),
+  streamDay: new THREE.Color('#8fc3cf'), streamNight: new THREE.Color('#2c4c64'),
+};
 
 function flowTexture() {
   const c = document.createElement('canvas');
@@ -31,6 +36,7 @@ export class Water {
 
     this.buildPond();
     this.buildStream();
+    mergeStatic(this.group); // stones, basin, bed: static, so merge them (animated parts are marked noMerge)
     this.lilyGroup = new THREE.Group();
     this.group.add(this.lilyGroup);
     this.lilies = [];
@@ -72,7 +78,7 @@ export class Water {
       m.scale.set(s * 1.3, s, s);
       m.rotation.y = -a;
       m.position.set(Math.cos(a) * (R + 0.04), 0.02, Math.sin(a) * (R + 0.04));
-      m.castShadow = m.receiveShadow = true;
+      m.receiveShadow = true;
       g.add(m);
     }
 
@@ -109,6 +115,7 @@ export class Water {
     this.surface.position.y = SURF_Y;
     this.surface.renderOrder = 2;
     this.surface.name = 'pond';
+    this.surface.userData.noMerge = true;
     g.add(this.surface);
   }
 
@@ -151,6 +158,7 @@ export class Water {
     this.flowTex.repeat.set(1, 0.8);
     this.streamMat = new THREE.MeshPhongMaterial({ color: '#8fc3cf', map: this.flowTex, transparent: true, opacity: 0.85, shininess: 80, specular: '#666666', depthWrite: false, side: THREE.DoubleSide });
     const stream = new THREE.Mesh(ribbon(0.44, 0.04, 1), this.streamMat);
+    stream.userData.noMerge = true;
     stream.renderOrder = 2;
     this.group.add(stream);
 
@@ -167,7 +175,7 @@ export class Water {
         m.scale.setScalar(s);
         m.position.set(p.x - tng.z * off, 0.02, p.z + tng.x * off);
         m.rotation.y = rng() * 6;
-        m.castShadow = m.receiveShadow = true;
+        m.receiveShadow = true;
         this.group.add(m);
       }
     }
@@ -190,6 +198,7 @@ export class Water {
     this.fallMat.side = THREE.DoubleSide;
     const tng0 = curve.getTangentAt(0);
     const fall = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.55), this.fallMat);
+    fall.userData.noMerge = true;
     fall.position.set(src[0] - tng0.x * 0.02, 0.3, src[1] - tng0.z * 0.02);
     fall.rotation.y = Math.atan2(tng0.x, tng0.z);
     fall.rotation.x = -0.15;
@@ -202,6 +211,7 @@ export class Water {
       f.userData.base = new THREE.Vector3(src[0] + tng0.x * 0.12 + range(rng, -0.1, 0.1), 0.05, src[1] + tng0.z * 0.12 + range(rng, -0.1, 0.1));
       f.userData.ph = rng() * 6;
       this.group.add(f);
+      f.userData.noMerge = true;
       this.foam.push(f);
     }
   }
@@ -281,10 +291,10 @@ export class Water {
 
     // Water tint follows the sky
     const night = env.night;
-    this.surfMat.color.set('#3c7d86').lerp(new THREE.Color('#183447'), night).lerp(env.hor, 0.1);
-    this.surfMat.emissive.set('#0b2a3a').multiplyScalar(night * 0.6);
+    this.surfMat.color.lerpColors(C.pondDay, C.pondNight, night).lerp(env.hor, 0.1);
+    this.surfMat.emissive.copy(C.pondGlow).multiplyScalar(night * 0.6);
     this.surfMat.specular.copy(env.light).multiplyScalar(0.9);
-    this.streamMat.color.set('#8fc3cf').lerp(new THREE.Color('#2c4c64'), night * 0.8);
+    this.streamMat.color.lerpColors(C.streamDay, C.streamNight, night * 0.8);
     this.fallMat.color.copy(this.streamMat.color);
 
     const f = this.flow;

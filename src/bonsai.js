@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
-import { mat, rngFor, range, faceShade, withSnow, disposeTree, clamp } from './util.js';
+import { mat, rngFor, range, faceShade, withSnow, disposeTree, clamp, mergeStatic } from './util.js';
 
 export const LEAF_STYLES = { cloud: 'Cloud pads', maple: 'Maple', blossom: 'Blossom', pine: 'Pine' };
 export const SEASON_LEAF = {
@@ -37,6 +37,10 @@ export class Bonsai {
     this.selected = null;
     this.t = null;
     this.season = 'spring';
+    this.live = [];     // per-branch meshes: used for picking/bending, shown only while shaping
+    this.baked = [];    // merged copies (bark + leaves): what is normally drawn
+    this.showLive = false;
+    this.bare = false;
   }
 
   build(t) {
@@ -64,6 +68,19 @@ export class Bonsai {
       const yaw = new THREE.Quaternion().setFromAxisAngle(Y, f.userData.yaw);
       f.quaternion.copy(q.invert()).multiply(this.root.getWorldQuaternion(new THREE.Quaternion())).multiply(yaw);
     }
+    // Draw-call diet: the plinth/pot/moss never change, so merge them for good. The branches are
+    // baked into one bark mesh and one leaf mesh; the per-branch meshes are kept (hidden) for
+    // picking and are shown live only while a branch is selected for shaping.
+    trunkBase.userData.noMerge = true;
+    mergeStatic(this.root);
+    this.live = [];
+    trunkBase.traverse((o) => { if (o.isMesh && o.material.visible !== false) this.live.push(o); });
+    this.baked = mergeStatic(trunkBase, { remove: false }).merged;
+    for (const b of this.baked) {
+      b.raycast = () => {};
+      b.userData.isLeaf = b.material === this.leafMat;
+    }
+    this.showLive = false;
     this.setSeason(this.season);
     this.setPotColor(t.potColor);
     if (selPath && this.byPath.has(selPath)) this.select(this.byPath.get(selPath));
@@ -255,8 +272,13 @@ export class Bonsai {
     const style = this.t.leafStyle;
     const color = this.t.leafColor || SEASON_LEAF[style][season];
     this.leafMat.color.set(color);
-    const bare = season === 'winter' && DECIDUOUS.has(style) && !this.t.leafColor;
-    for (const f of this.foliage) f.visible = !bare;
+    this.bare = season === 'winter' && DECIDUOUS.has(style) && !this.t.leafColor;
+    this.refreshVisibility();
+  }
+
+  refreshVisibility() {
+    for (const m of this.live) m.visible = this.showLive && !(this.bare && this.foliage.includes(m));
+    for (const m of this.baked) m.visible = !this.showLive && !(this.bare && m.userData.isLeaf);
   }
 
   setPotColor(c) { this.potMat.color.set(c); }
@@ -278,6 +300,8 @@ export class Bonsai {
     if (this.selected) this.selected.userData.mesh.material = this.bark;
     this.selected = g;
     if (g) g.userData.mesh.material = this.highlight;
+    this.showLive = !!g;
+    this.refreshVisibility();
   }
 
   /** Bend the selected branch so its tip points toward `worldPoint`. Returns true when changed. */

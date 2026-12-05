@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { HALF } from './layout.js';
-import { mat, rockGeometry, rngFor, range, withSnow } from './util.js';
+import { mat, rockGeometry, rngFor, range, withSnow, mergeStatic } from './util.js';
 
 const SEASON_GROUND = { spring: '#86a35c', summer: '#6f9448', autumn: '#a39a52', winter: '#8e9478' };
 const SEASON_TREES = {
@@ -137,6 +137,8 @@ export class Courtyard {
       h.position.set(Math.cos(a) * rad, -1, Math.sin(a) * rad);
       g.add(h);
     }
+    // Everything here is static: one draw call per material instead of one per piece.
+    mergeStatic(g);
   }
 
   setSeason(season) {

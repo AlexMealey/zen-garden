@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CATALOG } from './layout.js';
-import { mat, rockGeometry, rngFor, range, withSnow, faceShade, disposeTree } from './util.js';
+import { mat, rockGeometry, rngFor, range, withSnow, faceShade, disposeTree, mergeStatic } from './util.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
 const SEASONAL = {
@@ -33,6 +33,20 @@ export class Objects {
       scene.add(l);
       this.lights.push(l);
     }
+    // Cheap fake light: a soft additive pool of light on the gravel under each lantern.
+    const gc = document.createElement('canvas');
+    gc.width = gc.height = 128;
+    const gx = gc.getContext('2d');
+    const grad = gx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(255,190,110,1)');
+    grad.addColorStop(0.35, 'rgba(255,170,90,0.45)');
+    grad.addColorStop(1, 'rgba(255,160,80,0)');
+    gx.fillStyle = grad;
+    gx.fillRect(0, 0, 128, 128);
+    const glowTex = new THREE.CanvasTexture(gc);
+    glowTex.colorSpace = THREE.SRGBColorSpace;
+    this.poolMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    this.poolGeo = new THREE.PlaneGeometry(2.6, 2.6).rotateX(-Math.PI / 2);
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 40).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7, depthWrite: false }));
     this.ring.visible = false;
@@ -110,8 +124,15 @@ export class Objects {
     }
   }
 
+  /** Number of real point lights for lanterns. Fixed per setting so night falling never recompiles shaders. */
+  setLightCount(n) {
+    this.lights.forEach((l, i) => { l.visible = i < n; });
+  }
+
   update(dt, t, env, maxLights) {
     const night = env.night;
+    // stronger fake pool when there are no real lights to do the job
+    this.poolMat.opacity = night * (maxLights > 0 ? 0.35 : 0.6);
     this.lanternGlow.emissiveIntensity = night * 2.2;
     this.lanternGlow.color.set(night > 0.2 ? '#fff0d0' : '#e9e2d0');
     this.lights.forEach((l, i) => {
@@ -245,6 +266,7 @@ export class Objects {
           stalk.position.set(Math.cos(a) * d, 0, Math.sin(a) * d);
           stalk.rotation.set(range(rng, -0.06, 0.06), rng() * 6, 0);
           stalk.userData.ph = rng() * 6;
+          stalk.userData.noMerge = true; // sways, so it stays a separate mesh
           g.add(stalk);
           g.userData.sway.push(stalk);
         }
@@ -316,6 +338,15 @@ export class Objects {
     const box = new THREE.Box3().setFromObject(g);
     const sink = EMBED[o.type] || 0;
     for (const c of g.children) c.position.y -= box.min.y + sink;
+    if (o.type === 'lantern') {
+      const pool = new THREE.Mesh(this.poolGeo, this.poolMat);
+      pool.position.y = 0.03;
+      pool.renderOrder = 1;
+      pool.raycast = () => {};
+      pool.userData.noMerge = pool.userData.sharedGeo = true;
+      g.add(pool);
+    }
+    mergeStatic(g); // one draw call per material for this object
     return g;
   }
 }

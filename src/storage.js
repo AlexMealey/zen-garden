@@ -1,4 +1,5 @@
 import { defaultState } from './defaults.js';
+import { gfxFrom, PRESETS } from './gfx.js';
 
 const KEY = 'zen-garden-v1';
 
@@ -23,7 +24,11 @@ export function normalize(s) {
   for (const k of ['tree', 'water', 'sky', 'settings']) out[k] = { ...d[k], ...(s[k] || {}) };
   out.settings.rake = { ...d.settings.rake, ...((s.settings || {}).rake || {}) };
   out.settings.drift = { ...d.settings.drift, ...((s.settings || {}).drift || {}) };
-  out.tree.edits = out.tree.edits || {};
+  // Older saves had settings.quality = 'high' | 'low' instead of graphics settings.
+  const ss = s.settings || {};
+  const oldGfx = !ss.gfx && PRESETS[ss.quality] ? gfxFrom(ss.quality) : null;
+  out.settings.gfx = { ...d.settings.gfx, ...(oldGfx || ss.gfx || {}) };
+  delete out.settings.quality;
   out.strokes = Array.isArray(s.strokes) ? s.strokes : [];
   out.objects = Array.isArray(s.objects) ? s.objects : d.objects;
   return out;

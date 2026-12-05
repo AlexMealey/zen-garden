@@ -111,11 +111,13 @@ export class Weather {
     if (season === 'spring') this.fallers.setPalette(PALETTES.petals);
   }
 
+  /** q = fraction of particles drawn (1 = all). */
   setQuality(q) {
     this.quality = q;
-    this.fallers.geo.setDrawRange(0, Math.round(this.fallers.count * (q ? 1 : 0.45)));
-    this.snow.geo.setDrawRange(0, Math.round(this.snow.count * (q ? 1 : 0.4)));
-    this.rain.geometry.setDrawRange(0, Math.round(this.rainCount * (q ? 1 : 0.4)) * 2);
+    this.fallers.geo.setDrawRange(0, Math.round(this.fallers.count * q));
+    this.snow.geo.setDrawRange(0, Math.round(this.snow.count * q));
+    this.flies.geo.setDrawRange(0, Math.round(this.flies.count * Math.max(0.5, q)));
+    this.rain.geometry.setDrawRange(0, Math.round(this.rainCount * q) * 2);
   }
 
   respawn(c, i, initial) {
