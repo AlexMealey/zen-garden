@@ -1,0 +1,361 @@
+import { LEAF_STYLES, SEASON_LEAF, POT_COLORS } from './bonsai.js';
+import { CATALOG } from './layout.js';
+import { straightLines, waves, rockRipples } from './patterns.js';
+import { defaultState } from './defaults.js';
+import { encodeShare, shareable, downloadJSON, pickJSONFile, saveNow } from './storage.js';
+import { fmtHour } from './util.js';
+
+const TABS = [
+  ['tree', 'Tree'], ['gravel', 'Gravel'], ['objects', 'Objects'], ['water', 'Water'], ['sky', 'Sky'], ['settings', '⚙'],
+];
+const TAB_MODE = { tree: 'shape', gravel: 'rake', objects: 'place' };
+const MODE_TAB = { shape: 'tree', rake: 'gravel', place: 'objects' };
+
+// ---------- tiny DOM helpers ----------
+const h = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(c));
+  return el;
+};
+const section = (title, ...kids) => h('div', { class: 'section' }, title ? h('h3', {}, title) : null, ...kids);
+const note = (t) => h('p', { class: 'note' }, t);
+
+function slider(label, value, { min, max, step = 0.01, fmt = (v) => v, onInput, onChange }) {
+  const out = h('output', {}, fmt(value));
+  const inp = h('input', { type: 'range', min, max, step, value });
+  inp.addEventListener('input', () => { const v = +inp.value; out.textContent = fmt(v); onInput?.(v); });
+  inp.addEventListener('change', () => onChange?.(+inp.value));
+  const el = h('div', { class: 'slider' }, h('div', { class: 'lab' }, h('span', {}, label), out), inp);
+  el.set = (v) => { inp.value = v; out.textContent = fmt(v); };
+  return el;
+}
+function seg(options, value, onPick) {
+  const el = h('div', { class: 'seg' });
+  for (const [v, label] of options) {
+    el.append(h('button', { class: v === value ? 'on' : '', onclick: () => {
+      el.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
+      el.querySelector(`[data-v="${v}"]`).classList.add('on');
+      onPick(v);
+    }, 'data-v': v }, label));
+  }
+  return el;
+}
+function toggle(label, checked, onChange) {
+  const inp = h('input', { type: 'checkbox' });
+  inp.checked = checked;
+  inp.addEventListener('change', () => onChange(inp.checked));
+  return h('div', { class: 'row' }, h('label', {}, label), h('label', { class: 'toggle' }, inp, h('span')));
+}
+const btn = (label, onclick, cls = '') => h('button', { class: 'btn ' + cls, onclick }, label);
+
+export function setupUI(app) {
+  const { store, bonsai } = app;
+  const panel = document.getElementById('panel');
+  const tabsEl = panel.querySelector('.tabs');
+  const body = panel.querySelector('.tabbody');
+  let tab = 'tree';
+  let selectedBranch = null;
+  let installEvt = null;
+  const S = () => store.s;
+
+  // Live update helpers: `live` re-applies a section without an undo step; `done` records one.
+  const live = (section) => store.changed(section, 'ui');
+  const done = (section) => { if (section) store.changed(section, 'ui'); store.commit(); };
+
+  // ---------- modes ----------
+  const modeBtns = document.querySelectorAll('#topbar [data-mode]');
+  function mode(m, fromTab = false) {
+    app.setMode(m);
+    modeBtns.forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+    if (!fromTab && MODE_TAB[m] && tab !== MODE_TAB[m]) showTab(MODE_TAB[m], true);
+    if (m === 'shape') app.focusTree();
+  }
+  modeBtns.forEach((b) => b.addEventListener('click', () => mode(b.dataset.mode)));
+
+  // ---------- tabs ----------
+  for (const [id, label] of TABS) {
+    tabsEl.append(h('button', { 'data-tab': id, onclick: () => showTab(id) }, label));
+  }
+  function showTab(id, fromMode = false, open = true) {
+    tab = id;
+    tabsEl.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === id));
+    if (open) panel.classList.add('open');
+    if (!fromMode) {
+      const m = TAB_MODE[id] || (app.mode === 'view' ? 'view' : 'view');
+      if (m !== app.mode) mode(m, true);
+    }
+    render();
+  }
+
+  function render() {
+    const scroll = body.scrollTop;
+    body.replaceChildren(...({ tree: treeTab, gravel: gravelTab, objects: objectsTab, water: waterTab, sky: skyTab, settings: settingsTab })[tab]());
+    body.scrollTop = scroll;
+  }
+
+  // ---------- Tree ----------
+  function treeTab() {
+    const t = S().tree;
+    const p = (key, label, min, max, step, fmt) => slider(label, t[key], {
+      min, max, step, fmt, onInput: (v) => { t[key] = v; live('tree'); }, onChange: () => done(),
+    });
+    const sel = selectedBranch;
+    const e = sel ? t.edits[sel] || {} : {};
+    const leafColor = t.leafColor || SEASON_LEAF[t.leafStyle][S().season];
+    const swatches = h('div', { class: 'swatches' },
+      ...['#4f8a3c', '#8dbd58', '#2f5e3a', '#cf6a2c', '#c8372d', '#f4b3c6', '#e3c24a', '#9a7ec8'].map((c) =>
+        h('button', { style: `background:${c}`, class: t.leafColor === c ? 'on' : '', title: c, onclick: () => { t.leafColor = c; done('tree'); render(); } })),
+      (() => { const i = h('input', { type: 'color', value: leafColor, title: 'Custom colour' }); i.addEventListener('input', () => { t.leafColor = i.value; live('tree'); }); i.addEventListener('change', () => { done(); render(); }); return i; })(),
+    );
+    return [
+      section('Shape the tree',
+        note(app.mode === 'shape' ? 'Tap a branch to select it, then drag to bend it. Drag empty space to look around.' : 'Switch to Shape mode to bend branches.'),
+        h('div', { class: 'btns' },
+          btn('✂ Prune', () => { if (!sel) return; (t.edits[sel] = t.edits[sel] || {}).p = 1; selectedBranch = null; done('tree'); render(); }, sel ? 'danger' : ''),
+          btn('🌱 Grow', () => { if (!sel) return; const ed = (t.edits[sel] = t.edits[sel] || {}); ed.g = Math.min(4, (ed.g || 0) + 1); done('tree'); }),
+          btn('↺ Straighten', () => { if (!sel || !e.q) return; delete t.edits[sel].q; done('tree'); }),
+        ),
+        sel ? note(`Selected branch ${sel}${e.g ? ` · ${e.g} grown` : ''}`) : note('No branch selected.'),
+        h('div', { class: 'btns' },
+          btn('Undo all shaping', () => { t.edits = {}; selectedBranch = null; done('tree'); render(); }),
+          btn('◎ Focus tree', () => app.focusTree()),
+        ),
+      ),
+      section('Leaves',
+        seg(Object.entries(LEAF_STYLES), t.leafStyle, (v) => { t.leafStyle = v; done('tree'); render(); }),
+        h('div', { class: 'row' }, h('label', {}, 'Colour'), btn(t.leafColor ? 'Follow season' : 'Seasonal ✓', () => { t.leafColor = null; done('tree'); render(); })),
+        swatches,
+        p('density', 'Foliage density', 0.3, 1.8, 0.05, (v) => Math.round(v * 100) + '%'),
+        p('pad', 'Pad size', 0.5, 1.6, 0.05, (v) => Math.round(v * 100) + '%'),
+      ),
+      section('Growth',
+        p('height', 'Height', 0.6, 1.6, 0.02, (v) => v.toFixed(2) + ' m'),
+        p('thick', 'Trunk thickness', 0.04, 0.15, 0.005, (v) => Math.round(v * 100) + ' cm'),
+        p('curve', 'Trunk curve', 0, 1.5, 0.05, (v) => Math.round(v * 100) + '%'),
+        p('depth', 'Branch levels', 2, 5, 1, (v) => v),
+        p('spread', 'Branch spread', 15, 85, 1, (v) => v + '°'),
+        p('droop', 'Droop', 0, 1.2, 0.05, (v) => Math.round(v * 100) + '%'),
+        p('twist', 'Twist', 0, 1.5, 0.05, (v) => Math.round(v * 100) + '%'),
+        h('div', { class: 'btns' },
+          btn('🎲 New tree', () => { t.seed = Math.floor(Math.random() * 99999); t.edits = {}; selectedBranch = null; done('tree'); render(); }, 'primary'),
+          h('span', { class: 'note' }, 'seed ' + t.seed),
+        ),
+      ),
+      section('Pot',
+        seg([['rect', 'Rectangle'], ['oval', 'Oval'], ['round', 'Round']], t.pot, (v) => { t.pot = v; done('tree'); }),
+        h('div', { class: 'swatches', style: 'margin-top:10px' }, ...POT_COLORS.map((c) =>
+          h('button', { style: `background:${c}`, class: t.potColor === c ? 'on' : '', onclick: () => { t.potColor = c; done('tree'); render(); } }))),
+      ),
+    ];
+  }
+
+  // ---------- Gravel ----------
+  function gravelTab() {
+    const rk = S().settings.rake;
+    const setPattern = (strokes) => { S().strokes = strokes; done('strokes'); };
+    return [
+      section('Rake tool',
+        seg([['rake', 'Rake'], ['smooth', 'Smooth'], ['ripple', 'Ripples']], rk.tool, (v) => { rk.tool = v; live('settings'); render(); }),
+        note(rk.tool === 'rake' ? 'Drag across the gravel to rake grooves.' : rk.tool === 'smooth' ? 'Drag to smooth the gravel flat again.' : 'Tap a rock, the tree or any spot to rake rings around it.'),
+        slider('Rake width', rk.w, { min: 0.3, max: 1.2, step: 0.05, fmt: (v) => Math.round(v * 100) + ' cm', onInput: (v) => { rk.w = v; live('settings'); } }),
+        rk.tool !== 'smooth' ? slider('Tines', rk.n, { min: 3, max: 8, step: 1, onInput: (v) => { rk.n = v; live('settings'); } }) : null,
+        rk.tool === 'ripple' ? slider('Rings', rk.rings, { min: 1, max: 7, step: 1, onInput: (v) => { rk.rings = v; live('settings'); } }) : null,
+      ),
+      section('Patterns',
+        note('These replace the whole raked surface (you can undo).'),
+        h('div', { class: 'btns' },
+          btn('Lines + ripples', () => setPattern([...straightLines(rk.w, rk.n, 'x'), ...rockRipples(S(), Math.min(rk.w, 0.55), rk.n, 3)]), 'primary'),
+          btn('Straight lines', () => setPattern(straightLines(rk.w, rk.n, 'x'))),
+          btn('Cross lines', () => setPattern(straightLines(rk.w, rk.n, 'z'))),
+          btn('Waves', () => setPattern(waves(rk.w, rk.n))),
+          btn('Waves + ripples', () => setPattern([...waves(rk.w, rk.n), ...rockRipples(S(), Math.min(rk.w, 0.55), rk.n, 3)])),
+          btn('Smooth all', () => setPattern([]), 'danger'),
+        ),
+        note(`${S().strokes.length} strokes`),
+      ),
+    ];
+  }
+
+  // ---------- Objects ----------
+  function objectsTab() {
+    const s = S();
+    const grid = h('div', { class: 'catalog' }, ...Object.entries(CATALOG).map(([k, c]) =>
+      h('button', { class: app.armed === k ? 'on' : '', onclick: () => {
+        app.armed = app.armed === k ? null : k;
+        if (app.mode !== 'place') mode('place');
+        render();
+      } }, h('span', {}, c.icon), c.label)));
+    const kids = [section('Add to the garden',
+      note(app.armed ? `Tap the ground to place a ${CATALOG[app.armed].label.toLowerCase()}. Tap the item again to stop.` : 'Pick an item, then tap the ground. Drag anything (the bonsai too) to move it.'),
+      grid)];
+    const id = app.selectedObj;
+    const o = id != null && id !== 'tree' ? s.objects.find((x) => x.id === id) : null;
+    if (o) {
+      kids.push(section('Selected',
+        h('div', { class: 'selbox' },
+          h('h4', {}, CATALOG[o.type].label),
+          h('div', { class: 'btns' },
+            btn('⟲', () => rotateSelected(-0.3927)), btn('⟳', () => rotateSelected(0.3927)),
+            btn('🎲 Reshape', () => { o.v = 1 + Math.floor(Math.random() * 50); done('objects'); }),
+            btn('⧉ Duplicate', () => {
+              const c = { ...o, id: s.nextId++, x: Math.min(4.6, o.x + 0.6), z: Math.min(4.6, o.z + 0.4) };
+              s.objects.push(c); done('objects'); app.selectObject(c.id);
+            }),
+            btn('🗑 Delete', () => deleteSelected(), 'danger'),
+          ),
+          slider('Size', o.s || 1, { min: 0.4, max: 2.2, step: 0.05, fmt: (v) => Math.round(v * 100) + '%',
+            onInput: (v) => { o.s = v; live('objects'); }, onChange: () => done() }),
+          note('Shift + scroll or Q / E also rotates it. Delete removes it.'),
+        )));
+    } else if (id === 'tree') {
+      kids.push(section('Selected', h('div', { class: 'selbox' }, h('h4', {}, 'Bonsai'),
+        h('div', { class: 'btns' },
+          btn('⟲', () => { S().tree.r = (S().tree.r || 0) - 0.3927; done('tree'); }),
+          btn('⟳', () => { S().tree.r = (S().tree.r || 0) + 0.3927; done('tree'); }),
+          btn('Edit tree →', () => mode('shape'))))));
+    }
+    return kids;
+  }
+  function rotateSelected(da) {
+    const o = S().objects.find((x) => x.id === app.selectedObj);
+    if (!o) return;
+    o.r = Math.round(((o.r || 0) + da) * 1000) / 1000;
+    live('objects');
+    clearTimeout(rotateSelected.t);
+    rotateSelected.t = setTimeout(() => store.commit(), 400);
+  }
+  function deleteSelected() {
+    const s = S();
+    const i = s.objects.findIndex((x) => x.id === app.selectedObj);
+    if (i < 0) return;
+    s.objects.splice(i, 1);
+    app.selectObject(null);
+    done('objects');
+  }
+
+  // ---------- Water ----------
+  function waterTab() {
+    const w = S().water;
+    return [
+      section('Koi',
+        slider('Number of koi', w.koi, { min: 0, max: 12, step: 1, onInput: (v) => { w.koi = v; live('water'); }, onChange: () => done() }),
+        seg([['mixed', 'Mixed'], ['kohaku', 'Kohaku'], ['ogon', 'Ogon'], ['showa', 'Showa'], ['tancho', 'Tancho']], w.koiStyle, (v) => { w.koiStyle = v; done('water'); }),
+        h('div', { class: 'btns' }, btn('🍙 Feed the koi', () => {
+          const { POND } = app.layout;
+          app.koi.feed(POND.x + (Math.random() - 0.5) * 0.6, POND.z + (Math.random() - 0.5) * 0.6, app.water.surfaceY());
+        }, 'primary')),
+        note('In View mode, tap the pond to drop food where you like.'),
+      ),
+      section('Pond & stream',
+        slider('Lily pads', w.lilies, { min: 0, max: 12, step: 1, onInput: (v) => { w.lilies = v; live('water'); }, onChange: () => done() }),
+        toggle('Lotus flowers', w.lotus, (v) => { w.lotus = v; done('water'); }),
+        slider('Stream flow', w.flow, { min: 0, max: 2, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { w.flow = v; live('water'); }, onChange: () => done() }),
+      ),
+    ];
+  }
+
+  // ---------- Sky ----------
+  let hourSlider = null;
+  function skyTab() {
+    const s = S(), sk = s.sky;
+    hourSlider = slider('Time of day', sk.hour, { min: 0, max: 23.99, step: 0.05, fmt: fmtHour,
+      onInput: (v) => { sk.hour = v; }, onChange: () => live('sky') });
+    const preset = (label, hr) => btn(label, () => { sk.hour = hr; hourSlider.set(hr); live('sky'); });
+    return [
+      section('Time',
+        hourSlider,
+        h('div', { class: 'btns' }, preset('🌅 Dawn', 6.5), preset('☀ Noon', 12.5), preset('🌇 Dusk', 18.9), preset('🌙 Night', 22.5)),
+        toggle('Day/night cycle', sk.auto, (v) => { sk.auto = v; live('sky'); render(); }),
+        sk.auto ? slider('Cycle speed', sk.speed, { min: 0.1, max: 5, step: 0.1, fmt: (v) => v.toFixed(1) + '×', onInput: (v) => { sk.speed = v; live('sky'); } }) : null,
+      ),
+      section('Season',
+        seg([['spring', '🌸 Spring'], ['summer', '☘ Summer'], ['autumn', '🍁 Autumn'], ['winter', '❄ Winter']], s.season, (v) => { s.season = v; done('season'); }),
+      ),
+      section('Weather',
+        seg([['clear', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow']], s.weather, (v) => { s.weather = v; done('weather'); }),
+        toggle('Petals, leaves & fireflies', s.ambience, (v) => { s.ambience = v; live('ambience'); }),
+      ),
+    ];
+  }
+  app.onHourTick = () => { if (tab === 'sky' && hourSlider) hourSlider.set(S().sky.hour); };
+
+  // ---------- Settings ----------
+  function settingsTab() {
+    const st = S().settings;
+    return [
+      section('Sound',
+        toggle('Ambient sound', app.audio.enabled, async (v) => {
+          st.sound = v;
+          if (v) { await app.audio.enable(); app.audio.setVolume(st.volume); } else app.audio.disable();
+          live('settings');
+        }),
+        slider('Volume', st.volume, { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { st.volume = v; app.audio.setVolume(v); }, onChange: () => live('settings') }),
+        note('Water, wind, chimes, crickets at night, and rain. All of it is generated live.'),
+      ),
+      section('Quality',
+        seg([['high', 'High'], ['low', 'Battery saver']], st.quality, (v) => { st.quality = v; live('settings'); }),
+      ),
+      section('Save & share',
+        note('Your garden saves itself on this device.'),
+        h('div', { class: 'btns' },
+          btn('🔗 Share link', async () => {
+            const url = location.href.split('#')[0] + '#g=' + (await encodeShare(shareable(S())));
+            try {
+              if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ title: 'My zen garden', url });
+              else { await navigator.clipboard.writeText(url); app.toast('Link copied'); }
+            } catch { prompt('Copy this link:', url); }
+          }, 'primary'),
+          btn('⬇ Export', () => downloadJSON(shareable(S()), 'zen-garden.json')),
+          btn('⬆ Import', async () => {
+            try { const g = await pickJSONFile(); g.settings = S().settings; store.init(g, 'load'); render(); app.toast('Garden loaded'); }
+            catch { app.toast('That file could not be read'); }
+          }),
+        ),
+      ),
+      section('App',
+        h('div', { class: 'btns' },
+          installEvt ? btn('📲 Install app', async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; render(); }, 'primary') : null,
+          btn('Show tips', () => { document.getElementById('hint').hidden = false; }),
+          btn('Reset garden', () => {
+            if (!confirm('Start over with the default garden?')) return;
+            const d = defaultState(); d.settings = S().settings; store.init(d, 'load'); saveNow(S()); render();
+          }, 'danger'),
+        ),
+        note('Works offline once loaded. Add it to your home screen for a full-screen garden.'),
+      ),
+    ];
+  }
+
+  // ---------- wiring ----------
+  app.onSelectBranch = (path) => { selectedBranch = path; if (tab === 'tree') render(); };
+  app.onSelectObject = () => { if (tab === 'objects') render(); };
+  app.onModeChange = () => {};
+  app.ui = { mode, deleteSelected, rotateSelected, render };
+
+  const undoB = document.getElementById('undo'), redoB = document.getElementById('redo');
+  const syncHistory = () => { undoB.disabled = !store.canUndo(); redoB.disabled = !store.canRedo(); };
+  undoB.onclick = () => store.undo();
+  redoB.onclick = () => store.redo();
+  document.getElementById('home').onclick = () => app.home();
+  store.subscribe((sections, source) => {
+    syncHistory();
+    if (source === 'undo' || source === 'load') {
+      if (app.selectedObj != null && app.selectedObj !== 'tree' && !S().objects.some((o) => o.id === app.selectedObj)) app.selectObject(null);
+      if (selectedBranch && !bonsai.byPath.has(selectedBranch)) { selectedBranch = null; }
+      render();
+    }
+  });
+  syncHistory();
+
+  panel.querySelector('.handle').onclick = () => panel.classList.toggle('open');
+  document.getElementById('hintok').onclick = () => { document.getElementById('hint').hidden = true; localStorage.setItem('zen-hint-seen', '1'); };
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if (tab === 'settings') render(); });
+
+  if (matchMedia('(max-width: 720px)').matches) panel.classList.remove('open');
+  showTab('tree', true, false);
+}

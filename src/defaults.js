@@ -1,0 +1,51 @@
+import { straightLines, rockRipples } from './patterns.js';
+
+const isSmall = () => typeof matchMedia !== 'undefined' && matchMedia('(max-width: 720px)').matches;
+
+export function defaultState({ withStrokes = true } = {}) {
+  let id = 1;
+  const o = (type, x, z, r = 0, s = 1, v = 1) => ({ id: id++, type, x, z, r, s, v });
+  const s = {
+    v: 1,
+    tree: {
+      seed: 7, height: 1.0, thick: 0.08, curve: 0.55, depth: 4, spread: 52, droop: 0.35, twist: 0.4,
+      density: 0.8, pad: 0.95, leafStyle: 'cloud', leafColor: null, pot: 'rect', potColor: '#3f5a6b',
+      x: -1.3, z: -0.9, r: 0.3, edits: {},
+    },
+    strokes: [],
+    objects: [
+      o('boulder', -3.55, 1.75, 0.6, 1.05, 2),
+      o('rock', -2.75, 2.55, 2.1, 1.25, 3),
+      o('rock', -2.05, 3.3, 4.0, 0.7, 5),
+      o('moss', -3.3, 2.55, 0, 1.25, 1),
+      o('slab', 0.9, 2.6, 0.4, 0.9, 4),
+      o('lantern', 1.15, -3.55, 0.3, 1, 1),
+      o('lantern', 4.15, 4.1, -0.6, 0.9, 2),
+      o('moss', 0.55, -3.9, 0, 1, 2),
+      o('bamboo', -4.3, -4.3, 0, 1, 1),
+      o('bamboo', -3.4, -4.55, 1, 0.85, 2),
+      o('shrub', -4.25, -1.6, 0, 1, 1),
+      o('shrub', 2.0, -4.35, 0, 0.8, 2),
+      o('maple', 4.25, -2.65, 0, 1, 3),
+      o('bridge', 3.68, -1.25, 1.95, 1, 1),
+      o('basin', 0.85, 0.7, 0, 1, 1),
+      o('stone', 0.2, 4.45, 0.2, 1, 1),
+      o('stone', -0.25, 3.75, 1.2, 0.9, 2),
+      o('stone', 0.05, 3.05, 2.4, 1, 3),
+      o('stone', -0.1, 2.3, 0.7, 0.85, 4),
+    ],
+    water: { koi: 6, koiStyle: 'mixed', lilies: 5, lotus: true, flow: 1 },
+    sky: { hour: 16.6, auto: false, speed: 1 },
+    season: 'spring',
+    weather: 'clear',
+    ambience: true,
+    nextId: 0,
+    settings: {
+      quality: isSmall() ? 'low' : 'high', sound: false, volume: 0.6,
+      rake: { tool: 'rake', w: 0.6, n: 5, rings: 4 },
+    },
+  };
+  s.nextId = id;
+  if (withStrokes) s.strokes = [...straightLines(0.6, 5, 'x'), ...rockRipples(s, 0.5, 5, 3)];
+  return s;
+}

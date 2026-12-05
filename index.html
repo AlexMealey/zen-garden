@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Zen Garden</title>
+  <meta name="description" content="A calm little 3D zen garden: rake the gravel, shape a bonsai, feed the koi.">
+  <meta name="theme-color" content="#d9cfbd">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    { "imports": {
+        "three": "./vendor/three.module.min.js",
+        "three/addons/": "./vendor/addons/"
+    } }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="c"></canvas>
+
+    <div id="topbar">
+      <div class="modes" role="tablist" aria-label="Mode">
+        <button data-mode="view" class="on" title="Look around (V)"><span>◉</span><b>View</b></button>
+        <button data-mode="rake" title="Rake gravel (R)"><span>≋</span><b>Rake</b></button>
+        <button data-mode="shape" title="Shape bonsai (B)"><span>⟟</span><b>Shape</b></button>
+        <button data-mode="place" title="Place objects (P)"><span>◆</span><b>Place</b></button>
+      </div>
+      <div class="actions">
+        <button id="undo" title="Undo (Ctrl+Z)">↶</button>
+        <button id="redo" title="Redo (Ctrl+Shift+Z)">↷</button>
+        <button id="home" title="Reset view">⌂</button>
+      </div>
+    </div>
+
+    <aside id="panel" class="open">
+      <div class="handle" title="Show / hide panel"><i></i></div>
+      <nav class="tabs"></nav>
+      <div class="tabbody"></div>
+    </aside>
+
+    <div id="hint" hidden>
+      <div class="card">
+        <h2>Welcome to your garden</h2>
+        <ul>
+          <li><b>View</b>: drag to look around, pinch or scroll to zoom. Tap the pond to feed the koi.</li>
+          <li><b>Rake</b>: drag across the gravel to rake patterns.</li>
+          <li><b>Shape</b>: tap a branch to select it, then drag to bend it. You can prune or grow it from the panel.</li>
+          <li><b>Place</b>: pick a rock, lantern or plant, then tap the ground. Drag things to move them.</li>
+          <li>In the tool modes, use two fingers (or right-drag) to orbit.</li>
+        </ul>
+        <button id="hintok">Begin</button>
+      </div>
+    </div>
+    <div id="toast"></div>
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
