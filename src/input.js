@@ -239,7 +239,9 @@ export function setupInput(app) {
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); return; }
     if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); store.redo(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (k === 'v') app.ui?.mode('view');
+    if (k === 'escape' && app.director?.active) app.director.stop(true);
+    else if (k === 'c') app.ui?.toggleDrift();
+    else if (k === 'v') app.ui?.mode('view');
     else if (k === 'r' && app.mode !== 'place') app.ui?.mode('rake');
     else if (k === 'b') app.ui?.mode('shape');
     else if (k === 'p') app.ui?.mode('place');

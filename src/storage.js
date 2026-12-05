@@ -22,6 +22,7 @@ export function normalize(s) {
   const out = { ...d, ...s };
   for (const k of ['tree', 'water', 'sky', 'settings']) out[k] = { ...d[k], ...(s[k] || {}) };
   out.settings.rake = { ...d.settings.rake, ...((s.settings || {}).rake || {}) };
+  out.settings.drift = { ...d.settings.drift, ...((s.settings || {}).drift || {}) };
   out.tree.edits = out.tree.edits || {};
   out.strokes = Array.isArray(s.strokes) ? s.strokes : [];
   out.objects = Array.isArray(s.objects) ? s.objects : d.objects;

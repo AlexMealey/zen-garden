@@ -287,7 +287,23 @@ export function setupUI(app) {
   // ---------- Settings ----------
   function settingsTab() {
     const st = S().settings;
+    const sk = S().sky;
     return [
+      section('Appearance',
+        seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark'], ['garden', 'Garden']], st.theme, (v) => { st.theme = v; live('settings'); applyTheme(); }),
+        note('“Garden” goes dark when night falls in the garden.'),
+      ),
+      section('Auto camera',
+        note('The view drifts slowly around the garden: the tree, the pond, the koi, lanterns at night. Good as a calm background. Drag or scroll to take control back.'),
+        h('div', { class: 'btns' },
+          btn(app.director.active ? '■ Stop auto camera' : '▶ Start auto camera', () => { app.director.toggle(); render(); }, 'primary'),
+          app.pip.supported ? btn(app.pip.active ? 'Close picture in picture' : '⧉ Picture in picture', () => togglePip()) : null,
+        ),
+        slider('Time on each view', st.drift.len, { min: 10, max: 45, step: 1, fmt: (v) => v + ' s', onInput: (v) => { st.drift.len = v; }, onChange: () => live('settings') }),
+        toggle('Hide controls while drifting', st.drift.hideUI, (v) => { st.drift.hideUI = v; live('settings'); bumpIdle(); }),
+        toggle('Let time pass (day/night cycle)', sk.auto, (v) => { sk.auto = v; live('sky'); }),
+        app.pip.supported ? note('Picture in picture keeps the garden playing in a small floating window, with the camera drifting and the day passing, even when you switch tabs.') : note('Picture in picture isn’t available in this browser.'),
+      ),
       section('Sound',
         toggle('Ambient sound', app.audio.enabled, async (v) => {
           st.sound = v;
@@ -334,14 +350,61 @@ export function setupUI(app) {
   // ---------- wiring ----------
   app.onSelectBranch = (path) => { selectedBranch = path; if (tab === 'tree') render(); };
   app.onSelectObject = () => { if (tab === 'objects') render(); };
-  app.onModeChange = () => {};
-  app.ui = { mode, deleteSelected, rotateSelected, render };
+  app.onModeChange = (m) => { if (m !== 'view') app.director.stop(); };
+  app.ui = { mode, deleteSelected, rotateSelected, render, toggleDrift: () => app.director.toggle(), togglePip: () => togglePip() };
+
+  // ---------- theme ----------
+  const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  function applyTheme() {
+    const t = S().settings.theme;
+    const dark = t === 'dark' || (t === 'system' && darkQuery.matches) || (t === 'garden' && (app.env?.night || 0) > 0.5);
+    const want = dark ? 'dark' : 'light';
+    if (document.documentElement.dataset.theme !== want) {
+      document.documentElement.dataset.theme = want;
+      themeMeta.content = dark ? '#1f2427' : '#d9cfbd';
+    }
+  }
+  app.applyTheme = applyTheme;
+  darkQuery.addEventListener('change', applyTheme);
+  applyTheme();
+
+  // ---------- auto camera & picture in picture ----------
+  const driftB = document.getElementById('drift'), pipB = document.getElementById('pip');
+  driftB.onclick = () => app.director.toggle();
+  pipB.hidden = !app.pip.supported;
+  pipB.onclick = () => togglePip();
+  async function togglePip() {
+    try { await app.pip.toggle(); }
+    catch (e) { app.toast(app.pip.supported ? 'Picture in picture was blocked' : 'Picture in picture isn’t supported here'); console.warn(e); }
+  }
+  app.onDrift = (on, byUser) => {
+    driftB.classList.toggle('on', on);
+    driftB.setAttribute('aria-pressed', on);
+    document.body.classList.toggle('drifting', on);
+    if (on && app.mode !== 'view') mode('view');
+    if (!on && byUser) app.toast('Auto camera off');
+    if (on) bumpIdle();
+    if (tab === 'settings') render();
+  };
+  app.onPip = (on) => { pipB.classList.toggle('on', on); if (tab === 'settings') render(); };
+
+  // Fade the controls out after a few seconds without input while drifting.
+  let idleTimer = 0;
+  function bumpIdle() {
+    document.body.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (app.director.active && S().settings.drift.hideUI && !panel.matches(':hover')) document.body.classList.add('idle');
+    }, 3500);
+  }
+  for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(ev, bumpIdle, { passive: true });
 
   const undoB = document.getElementById('undo'), redoB = document.getElementById('redo');
   const syncHistory = () => { undoB.disabled = !store.canUndo(); redoB.disabled = !store.canRedo(); };
   undoB.onclick = () => store.undo();
   redoB.onclick = () => store.redo();
-  document.getElementById('home').onclick = () => app.home();
+  document.getElementById('home').onclick = () => { app.director.stop(); app.home(); };
   store.subscribe((sections, source) => {
     syncHistory();
     if (source === 'undo' || source === 'load') {

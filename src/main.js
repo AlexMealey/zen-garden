@@ -14,6 +14,8 @@ import { Weather } from './seasons.js';
 import { Ambience } from './audio.js';
 import { setupInput } from './input.js';
 import { setupUI } from './ui.js';
+import { Director } from './director.js';
+import { PiP } from './pip.js';
 import { globalUniforms, clamp } from './util.js';
 import { HALF, POND } from './layout.js';
 
@@ -94,6 +96,9 @@ const app = {
     resize();
   },
 };
+app.director = new Director(app);
+app.pip = new PiP(app);
+const { director, pip } = app;
 window.__zen = app; // handy for debugging
 
 // ---------- state wiring ----------
@@ -149,10 +154,13 @@ function resize() {
 window.addEventListener('resize', resize);
 
 const clock = new THREE.Clock();
-let saveTimer = 0;
-function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const t = clock.elapsedTime;
+let saveTimer = 0, simTime = 0;
+/** One simulation + render step. Driven by requestAnimationFrame, or by the PiP worker while hidden. */
+function step() {
+  const dt = app.paused ? 0 : Math.min(clock.getDelta(), 0.05);
+  if (app.paused) clock.getDelta();
+  simTime += dt;
+  const t = simTime;
   const s = store.s;
   if (s) {
     globalUniforms.uTime.value = t;
@@ -170,9 +178,16 @@ function frame() {
     weather.update(dt, t, env, s);
     gravel.update();
     audio.update(dt, { night: env.night, rain: env.rain, wind: s.weather === 'rain' ? 0.8 : 0.45, flow: s.water.flow });
+    director.update(dt);
+    if (s.settings.theme === 'garden') app.applyTheme?.();
   }
-  controls.update();
+  if (!director.active) controls.update();
   renderer.render(scene, camera);
+  pip.capture(false, dt);
+}
+app.tick = step;
+function frame() {
+  step();
   requestAnimationFrame(frame);
 }
 

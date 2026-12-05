@@ -42,6 +42,8 @@ export function defaultState({ withStrokes = true } = {}) {
     nextId: 0,
     settings: {
       quality: isSmall() ? 'low' : 'high', sound: false, volume: 0.6,
+      theme: 'system',                 // system | light | dark | garden (follows day and night)
+      drift: { len: 20, hideUI: true }, // auto camera: seconds per shot, fade controls when idle
       rake: { tool: 'rake', w: 0.6, n: 5, rings: 4 },
     },
   };

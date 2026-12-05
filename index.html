@@ -12,6 +12,14 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Apply the saved theme before first paint (no light flash in dark mode).
+    try {
+      const t = (JSON.parse(localStorage.getItem('zen-garden-v1')) || {}).settings?.theme || 'system';
+      const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    } catch {}
+  </script>
   <script type="importmap">
     { "imports": {
         "three": "./vendor/three.module.min.js",
@@ -34,6 +42,8 @@
         <button id="undo" title="Undo (Ctrl+Z)">↶</button>
         <button id="redo" title="Redo (Ctrl+Shift+Z)">↷</button>
         <button id="home" title="Reset view">⌂</button>
+        <button id="drift" title="Auto camera (C)" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 10.5l5-3v9l-5-3z"/></svg></button>
+        <button id="pip" title="Picture in picture" hidden><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
       </div>
     </div>
 
@@ -52,6 +62,7 @@
           <li><b>Shape</b>: tap a branch to select it, then drag to bend it. You can prune or grow it from the panel.</li>
           <li><b>Place</b>: pick a rock, lantern or plant, then tap the ground. Drag things to move them.</li>
           <li>In the tool modes, use two fingers (or right-drag) to orbit.</li>
+          <li><b>Auto camera</b> (the camera button): the view drifts around the garden by itself. Drag or scroll to take back control.</li>
         </ul>
         <button id="hintok">Begin</button>
       </div>
