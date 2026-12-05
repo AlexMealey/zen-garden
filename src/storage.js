@@ -1,5 +1,6 @@
 import { defaultState } from './defaults.js';
 import { gfxFrom, PRESETS } from './gfx.js';
+import { defaultWater } from './waterlayout.js';
 
 const KEY = 'zen-garden-v1';
 
@@ -21,7 +22,11 @@ export function clearLocal() { try { localStorage.removeItem(KEY); } catch {} }
 export function normalize(s) {
   const d = defaultState({ withStrokes: false });
   const out = { ...d, ...s };
-  for (const k of ['tree', 'water', 'sky', 'settings']) out[k] = { ...d[k], ...(s[k] || {}) };
+  for (const k of ['tree', 'sky', 'settings']) out[k] = { ...d[k], ...(s[k] || {}) };
+  // Water: older saves had one fixed pond and stream (water = { koi, koiStyle, lilies, lotus, flow }).
+  const w = s.water || {};
+  out.water = Array.isArray(w.ponds) ? { ...w, flow: w.flow ?? 1, streams: Array.isArray(w.streams) ? w.streams : [] } : defaultWater(w);
+  out.water.nextId = Math.max(out.water.nextId || 1, ...out.water.ponds.map((p) => p.id + 1), ...out.water.streams.map((p) => p.id + 1));
   out.settings.rake = { ...d.settings.rake, ...((s.settings || {}).rake || {}) };
   out.settings.drift = { ...d.settings.drift, ...((s.settings || {}).drift || {}) };
   // Older saves had settings.quality = 'high' | 'low' instead of graphics settings.

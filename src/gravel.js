@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { HALF, POND } from './layout.js';
+import { HALF } from './layout.js';
+import { pondOutline } from './waterlayout.js';
 import { withSnow, mulberry32 } from './util.js';
 
 const SIZE = 1024;
@@ -146,6 +147,28 @@ const COPY_FRAG = `uniform sampler2D uSrc; varying vec2 vUv; void main() { gl_Fr
 const COPY_VERT = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
 export class Gravel {
+  /** The courtyard square with a hole for each pond. */
+  static surface(ponds) {
+    const shape = new THREE.Shape();
+    shape.moveTo(-HALF, -HALF); shape.lineTo(HALF, -HALF); shape.lineTo(HALF, HALF); shape.lineTo(-HALF, HALF); shape.closePath();
+    for (const p of ponds) shape.holes.push(new THREE.Path(pondOutline(p, 64).map(([x, z]) => new THREE.Vector2(x, -z))));
+    const geo = new THREE.ShapeGeometry(shape, 40);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position, uv = geo.attributes.uv;
+    // v = 1 at z = -HALF, matching the render target, where the vertex shader maps z = -HALF to the top
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + HALF) / (2 * HALF), 1 - (pos.getZ(i) + HALF) / (2 * HALF));
+    return geo;
+  }
+
+  /** Re-cut the pond holes (raking is left untouched). */
+  setPonds(ponds) {
+    const key = JSON.stringify(ponds.map((p) => [p.x, p.z, p.r, p.shape, p.stretch, p.rot, p.seed]));
+    if (key === this.pondKey) return;
+    this.pondKey = key;
+    this.mesh.geometry.dispose();
+    this.mesh.geometry = Gravel.surface(ponds);
+  }
+
   constructor(scene, renderer) {
     this.renderer = renderer;
     const target = () => {
@@ -185,17 +208,7 @@ export class Gravel {
     speckle.wrapS = speckle.wrapT = THREE.RepeatWrapping;
     speckle.repeat.set(10, 10);
 
-    // Geometry: the courtyard square with a hole for the pond
-    const shape = new THREE.Shape();
-    shape.moveTo(-HALF, -HALF); shape.lineTo(HALF, -HALF); shape.lineTo(HALF, HALF); shape.lineTo(-HALF, HALF); shape.closePath();
-    const hole = new THREE.Path();
-    hole.absarc(POND.x, -POND.z, POND.r, 0, Math.PI * 2, true);
-    shape.holes.push(hole);
-    const geo = new THREE.ShapeGeometry(shape, 40);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position, uv = geo.attributes.uv;
-    // v = 1 at z = -HALF, matching the render target, where the vertex shader maps z = -HALF to the top
-    for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + HALF) / (2 * HALF), 1 - (pos.getZ(i) + HALF) / (2 * HALF));
+    const geo = Gravel.surface([]);
 
     this.material = withSnow(new THREE.MeshStandardMaterial({
       color: '#ddd5c6', roughness: 1, map: speckle, bumpMap: this.committed.texture, bumpScale: 2.2,

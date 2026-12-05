@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CATALOG } from './layout.js';
+import { CATALOG, footprint } from './layout.js';
 import { mat, rockGeometry, rngFor, range, withSnow, faceShade, disposeTree, mergeStatic, globalUniforms } from './util.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
@@ -81,7 +81,7 @@ export class Objects {
     for (const o of list) {
       seen.add(o.id);
       let e = this.byId.get(o.id);
-      const key = o.type + ':' + o.v;
+      const key = o.type + ':' + o.v + (o.type === 'bridge' ? `:${o.len || 1.5}:${o.w || 0.62}` : '');
       if (e && e.key !== key) { this.remove(o.id); e = null; }
       if (!e) {
         const mesh = this.build(o);
@@ -114,7 +114,7 @@ export class Objects {
     const e = this.selectedId != null ? this.byId.get(this.selectedId) : null;
     this.ring.visible = !!e;
     if (e) {
-      const r = (CATALOG[e.data.type]?.radius || 0.5) * (e.data.s || 1) + 0.12;
+      const r = footprint(e.data) + 0.12;
       this.ring.scale.setScalar(r);
       this.ring.position.set(e.data.x, 0.03, e.data.z);
     }
@@ -315,21 +315,25 @@ export class Objects {
       case 'bridge': {
         const wood = mat('#8a3b2c', { roughness: 0.8 });
         const plank = mat('#9a7a58');
-        const N = 9, L = 1.5, rise = 0.22;
+        // Length and width are adjustable: planks follow the length, the arch rises gently with it.
+        const L = o.len || 1.5, W = o.w || 0.62;
+        const N = Math.max(5, Math.round(L / 0.1875) + 1), rise = 0.22 * Math.sqrt(L / 1.5);
+        const pw = Math.min(0.2, (L / (N - 1)) * 0.95);
         for (let i = 0; i < N; i++) {
           const t = i / (N - 1) - 0.5;
-          const m = add(new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.05, 0.62), plank));
+          const m = add(new THREE.Mesh(new THREE.BoxGeometry(pw, 0.05, W), plank));
           m.position.set(t * L, 0.08 + rise * (1 - 4 * t * t), 0);
           m.rotation.z = -8 * rise * t / L * 1.2;
         }
+        const posts = Math.max(3, Math.round(L / 0.375) + 1), side0 = W / 2 - 0.01;
         for (const side of [-1, 1]) {
-          for (let i = 0; i < 5; i++) {
-            const t = i / 4 - 0.5;
+          for (let i = 0; i < posts; i++) {
+            const t = i / (posts - 1) - 0.5;
             const post = add(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.32, 0.05), wood));
-            post.position.set(t * L, 0.24 + rise * (1 - 4 * t * t), side * 0.3);
+            post.position.set(t * L, 0.24 + rise * (1 - 4 * t * t), side * side0);
           }
           const pts = [];
-          for (let i = 0; i <= 12; i++) { const t = i / 12 - 0.5; pts.push(new THREE.Vector3(t * L, 0.4 + rise * (1 - 4 * t * t), side * 0.3)); }
+          for (let i = 0; i <= 12; i++) { const t = i / 12 - 0.5; pts.push(new THREE.Vector3(t * L, 0.4 + rise * (1 - 4 * t * t), side * side0)); }
           const rail = add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.025, 4), wood));
           rail.castShadow = true;
         }

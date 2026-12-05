@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { HALF, POND, CATALOG, inCourt, inPond } from './layout.js';
+import { HALF, CATALOG, inCourt, footprint } from './layout.js';
+import { inAnyPond, pushOutOfPonds, settlePond, pondRadiusAt, bridgeSnap, streamTarget, newPond, LIMITS } from './waterlayout.js';
 import { simplify, ripples, dentStroke } from './patterns.js';
 
 const TAP_PX = 7;
@@ -38,8 +39,12 @@ export function setupInput(app) {
     app.onModeChange?.(mode);
   };
 
+  /** 'pond:3' / 'stream:5' select water; numbers select objects; 'tree' the bonsai. */
+  const parseSel = (id) => (typeof id === 'string' && id.includes(':') ? { kind: id.split(':')[0], id: +id.split(':')[1] } : null);
+  app.parseSel = parseSel;
   function selectObject(id) {
-    objects.select(id);
+    objects.select(parseSel(id) ? null : id);
+    water.select(parseSel(id));
     app.selectedObj = id;
     app.onSelectObject?.(id);
   }
@@ -62,7 +67,7 @@ export function setupInput(app) {
 
     if (app.mode === 'rake') {
       const p = groundPoint();
-      if (p && inCourt(p.x, p.z, 0.05) && !inPond(p.x, p.z)) {
+      if (p && inCourt(p.x, p.z, 0.05) && !inAnyPond(store.s.water, p.x, p.z)) {
         const rk = store.s.settings.rake;
         owns = true;
         if (rk.tool === 'ripple') gesture.kind = 'ripple';
@@ -85,12 +90,26 @@ export function setupInput(app) {
         bonsai.select(b); app.onSelectBranch?.(b.userData.path);
       }
     } else if (app.mode === 'place') {
+      // Water is ignored while an item is armed, so you can drop things (bridges!) onto it.
+      const wp = app.armed ? null : water.pick(ray);
       const id = objects.pick(ray);
-      if (id != null) {
+      if (wp && wp.kind === 'handle') {
+        owns = true;
+        gesture.kind = 'waterHandle';
+        gesture.h = wp;
+      } else if (id != null) {
         owns = true;
         gesture.kind = 'move';
         gesture.objId = id;
         selectObject(id);
+      } else if (wp) {
+        owns = true;
+        gesture.kind = 'moveWater';
+        gesture.w = wp;
+        gesture.start = groundPoint();
+        const item = waterItem(wp.kind, wp.id);
+        gesture.orig = item && JSON.parse(JSON.stringify(item));
+        selectObject(`${wp.kind}:${wp.id}`);
       } else if (bonsai.hitsTree(ray)) {
         owns = true;
         gesture.kind = 'moveTree';
@@ -126,18 +145,99 @@ export function setupInput(app) {
       const s = store.s;
       const o = g.kind === 'move' ? s.objects.find((x) => x.id === g.objId) : s.tree;
       if (!o) return;
-      const rad = g.kind === 'move' ? (CATALOG[o.type]?.radius || 0.4) * (o.s || 1) : 0.62;
+      const rad = g.kind === 'move' ? footprint(o) : 0.62;
       let x = THREE.MathUtils.clamp(p.x, -HALF + 0.3, HALF - 0.3), z = THREE.MathUtils.clamp(p.z, -HALF + 0.3, HALF - 0.3);
-      if (o.type !== 'bridge' && inPond(x, z, rad * 0.4)) {
-        const a = Math.atan2(z - POND.z, x - POND.x), d = POND.r + rad * 0.4 + 0.01;
-        x = POND.x + Math.cos(a) * d; z = POND.z + Math.sin(a) * d;
-      }
+      if (o.type !== 'bridge') [x, z] = pushOutOfPonds(s.water, x, z, g.kind === 'moveTree' ? rad + 0.35 : rad * 0.4); // the tree's plinth stays on dry land
       o.x = Math.round(x * 100) / 100; o.z = Math.round(z * 100) / 100;
+      if (o.type === 'bridge') snapBridge(o, s.water);
       if (g.kind === 'move') { objects.apply(s.objects); } else { bonsai.root.position.set(o.x, 0, o.z); }
       g.changed = true;
       app.shadowDirty = true;
+    } else if (g.kind === 'moveWater' && g.orig) {
+      const p = groundPoint();
+      const item = p && waterItem(g.w.kind, g.w.id);
+      if (!item || !g.start) return;
+      const dx = p.x - g.start.x, dz = p.z - g.start.z;
+      if (g.w.kind === 'pond') {
+        item.x = g.orig.x + dx; item.z = g.orig.z + dz;
+        settlePond(store.s.water, item, store.s.tree);
+      } else {
+        item.src = clampPt([g.orig.src[0] + dx, g.orig.src[1] + dz]);
+        item.pts = g.orig.pts.map(([x, z]) => clampPt([x + dx, z + dz]));
+      }
+      g.changed = true;
+      app.waterDirty = true;
+    } else if (g.kind === 'waterHandle') {
+      const p = groundPoint();
+      const h = g.h, item = p && waterItem(h.target, h.id);
+      if (!item) return;
+      if (h.target === 'pond') {
+        // the edge handle sets the size (and, for ovals and organic ponds, the direction)
+        const d = Math.hypot(p.x - item.x, p.z - item.z) - 0.12;
+        item.rot = Math.round(Math.atan2(p.z - item.z, p.x - item.x) * 1000) / 1000;
+        const unit = pondRadiusAt({ ...item, r: 1 }, item.rot);
+        item.r = Math.round(THREE.MathUtils.clamp(d / unit, LIMITS.rMin, LIMITS.rMax) * 100) / 100;
+        settlePond(store.s.water, item, store.s.tree);
+      } else if (h.idx < 0) item.src = clampPt([p.x, p.z]);
+      else item.pts[h.idx] = clampPt([p.x, p.z]);
+      g.changed = true;
+      app.waterDirty = true;
     }
   });
+
+  function waterItem(kind, id) {
+    const w = store.s.water;
+    return (kind === 'pond' ? w.ponds : w.streams).find((x) => x.id === id) || null;
+  }
+  app.waterItem = waterItem;
+  const clampPt = ([x, z]) => [Math.round(THREE.MathUtils.clamp(x, -HALF + 0.3, HALF - 0.3) * 100) / 100, Math.round(THREE.MathUtils.clamp(z, -HALF + 0.3, HALF - 0.3) * 100) / 100];
+
+  /** Turn a bridge to cross the water it is dropped on, with a length that spans it. */
+  function snapBridge(o, w) {
+    const sn = bridgeSnap(w, o.x, o.z);
+    if (!sn) return false;
+    o.x = Math.round(sn.x * 100) / 100; o.z = Math.round(sn.z * 100) / 100;
+    o.r = Math.round(sn.r * 100) / 100;
+    o.len = Math.round(sn.len * 20) / 20;
+    return true;
+  }
+
+  /** Arm-and-tap placement of a new pond or stream. */
+  function placeWater(kind, p) {
+    const s = store.s, w = s.water;
+    if (kind === 'pond') {
+      if (w.ponds.length >= LIMITS.ponds) { app.toast(`Up to ${LIMITS.ponds} ponds`); return; }
+      const pond = newPond(w.nextId++, p.x, p.z);
+      w.ponds.push(pond);
+      settlePond(w, pond, store.s.tree);
+      store.changed('water', 'input'); store.commit();
+      selectObject(`pond:${pond.id}`);
+    } else {
+      if (w.streams.length >= LIMITS.streams) { app.toast(`Up to ${LIMITS.streams} streams`); return; }
+      const src = clampPt([p.x, p.z]);
+      const st = { id: w.nextId++, src, pts: [], w: 0.4, meander: 0.3, pond: 'auto' };
+      // route toward the nearest pond (or toward the middle of the garden, ending in a pool)
+      st.pts = [[(src[0] * 2) / 3, (src[1] * 2) / 3]];
+      const target = streamTarget(w, st);
+      let end;
+      if (target) {
+        const a = Math.atan2(src[1] - target.z, src[0] - target.x);
+        end = [target.x + Math.cos(a) * (pondRadiusAt(target, a) + 0.3), target.z + Math.sin(a) * (pondRadiusAt(target, a) + 0.3)];
+      } else {
+        const L = Math.hypot(src[0], src[1]) || 1;
+        end = [src[0] - (src[0] / L) * Math.min(2.6, L * 0.8), src[1] - (src[1] / L) * Math.min(2.6, L * 0.8)];
+      }
+      const dx = end[0] - src[0], dz = end[1] - src[1], L = Math.hypot(dx, dz) || 1, nx = -dz / L, nz = dx / L;
+      st.pts = target
+        ? [clampPt([src[0] + dx / 3 + nx * 0.35, src[1] + dz / 3 + nz * 0.35]), clampPt([src[0] + (dx * 2) / 3 - nx * 0.35, src[1] + (dz * 2) / 3 - nz * 0.35])]
+        : [clampPt([src[0] + dx / 2 + nx * 0.35, src[1] + dz / 2 + nz * 0.35]), clampPt(end)];
+      w.streams.push(st);
+      store.changed('water', 'input'); store.commit();
+      selectObject(`stream:${st.id}`);
+    }
+    app.armed = null;
+    app.onSelectObject?.(app.selectedObj);
+  }
 
   const endGesture = (e) => {
     pointers.delete(e.pointerId);
@@ -176,13 +276,15 @@ export function setupInput(app) {
     } else if (g.kind === 'move' || g.kind === 'moveTree') {
       if (g.changed) {
         const o = g.kind === 'move' ? s.objects.find((x) => x.id === g.objId) : s.tree;
-        const rad = g.kind === 'move' ? (CATALOG[o.type]?.radius || 0.4) * (o.s || 1) : 0.66;
+        const rad = g.kind === 'move' ? footprint(o) : 0.66;
         if (o.type !== 'stone' && o.type !== 'bridge') s.strokes.push(dentStroke(o.x, o.z, rad));
         store.changed(g.kind === 'move' ? ['objects', 'strokes'] : ['tree', 'strokes'], 'input');
         store.commit();
         objects.updateRing();
         if (g.kind === 'moveTree') objects.ring.position.set(o.x, 0.03, o.z);
       }
+    } else if (g.kind === 'moveWater' || g.kind === 'waterHandle') {
+      if (g.changed) { app.waterDirty = false; store.changed('water', 'input'); store.commit(); }
     } else if (g.kind === 'tap' && !g.moved) {
       onTap(e);
     }
@@ -198,7 +300,7 @@ export function setupInput(app) {
     if (g.kind === 'stroke') gravel.setLive(null);
     if (g.changed) {
       // keep what was done so far (state was already updated live)
-      store.changed(g.kind === 'move' ? ['objects'] : ['tree'], 'input');
+      store.changed(g.kind === 'move' ? ['objects'] : g.kind === 'moveWater' || g.kind === 'waterHandle' ? ['water'] : ['tree'], 'input');
       store.commit();
     }
   }
@@ -214,9 +316,11 @@ export function setupInput(app) {
       if (app.armed) {
         const p = groundPoint();
         if (!p || !inCourt(p.x, p.z, 0.3)) return;
+        if (app.armed === 'pond' || app.armed === 'stream') return placeWater(app.armed, p);
         const rad = CATALOG[app.armed].radius;
-        if (app.armed !== 'bridge' && inPond(p.x, p.z, rad * 0.4)) { app.toast('That spot is in the pond'); return; }
+        if (app.armed !== 'bridge' && inAnyPond(s.water, p.x, p.z, rad * 0.4)) { app.toast('That spot is in a pond'); return; }
         const o = { id: s.nextId++, type: app.armed, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100, r: Math.round(Math.random() * 628) / 100, s: 1, v: 1 + Math.floor(Math.random() * 20) };
+        if (o.type === 'bridge') { o.len = 1.5; o.w = 0.62; snapBridge(o, s.water); }
         s.objects.push(o);
         if (o.type !== 'stone' && o.type !== 'bridge') s.strokes.push(dentStroke(o.x, o.z, rad));
         store.changed(['objects', 'strokes'], 'input');

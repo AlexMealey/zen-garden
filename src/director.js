@@ -2,7 +2,8 @@
 // Each shot is a pose function of k in [0,1+]; consecutive shots cross-fade while
 // both keep moving, so there are no cuts and no sudden stops.
 import * as THREE from 'three';
-import { HALF, POND, CATALOG } from './layout.js';
+import { HALF, CATALOG, footprint } from './layout.js';
+import { pondMaxR } from './waterlayout.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -105,7 +106,15 @@ export class Director {
     const features = s.objects.filter((o) => ['rock', 'boulder', 'maple', 'bamboo', 'shrub', 'basin', 'bridge'].includes(o.type));
     const t = s.tree;
     const treeTop = 0.95 + t.height * 0.35;
-    const curve = this.app.water.curve;
+    const ponds = s.water.ponds, paths = this.app.water.paths;
+    const pond = pick(ponds.length ? ponds : [null]);
+    const fishy = ponds.filter((p) => p.koi > 0);
+    const path = pick(paths.length ? paths : [null]);
+    // point and tangent along a stream path at u in [0, 1]
+    const along = (u) => {
+      const i = Math.min(path.pts.length - 1, Math.max(0, Math.round(u * (path.pts.length - 1))));
+      return { p: path.pts[i], t: path.tan[i] };
+    };
 
     // [kind, weight, builder] — builders return { at, dur } or null
     const kinds = [
@@ -115,16 +124,21 @@ export class Director {
       }],
       ['overhead', 1, () => ({ at: orbit(V(0.2, 0, 0.4), 2.3, rand(11, 12.5), rand(0, 6.3), rand(0.4, 0.6), 0), dur: len })],
       ['tree', 3, () => ({ at: orbit(V(t.x, 0, t.z), rand(2.5, 3.3), rand(1.4, 2.3), rand(0, 6.3), rand(0.5, 0.9) * (Math.random() < 0.5 ? -1 : 1), treeTop), dur: len * 1.1 })],
-      ['pond', 2, () => ({ at: orbit(V(POND.x, 0, POND.z), rand(2.0, 2.6), rand(1.2, 1.7), rand(0, 6.3), rand(0.35, 0.55), -0.15, -0.2), dur: len })],
-      ['koi', 1.5, () => ({ at: orbit(V(POND.x, 0, POND.z), 0.4, rand(2.3, 2.8), rand(0, 6.3), rand(0.6, 1.0), -0.25), dur: len * 0.8 })],
-      ['stream', 1.5, () => {
+      ['pond', pond ? 2 : 0, () => {
+        const k = Math.max(1, pondMaxR(pond) / 1.35);
+        return { at: orbit(V(pond.x, 0, pond.z), rand(2.0, 2.6) * k, rand(1.2, 1.7) * Math.sqrt(k), rand(0, 6.3), rand(0.35, 0.55), -0.15, -0.2), dur: len };
+      }],
+      ['koi', fishy.length ? 1.5 : 0, () => {
+        const p = pick(fishy);
+        return { at: orbit(V(p.x, 0, p.z), 0.4, rand(2.3, 2.8), rand(0, 6.3), rand(0.6, 1.0), -0.25), dur: len * 0.8 };
+      }],
+      ['stream', path ? 1.5 : 0, () => {
         const u0 = rand(0.1, 0.3), side = Math.random() < 0.5 ? -1 : 1;
         return {
           at: (k) => {
             const u = Math.min(0.98, u0 + 0.45 * k);
-            const p = curve.getPointAt(u), tg = curve.getTangentAt(u);
-            const ahead = curve.getPointAt(Math.min(1, u + 0.15));
-            return { pos: V(p.x - tg.z * 1.7 * side - tg.x * 1.0, 1.55, p.z + tg.x * 1.7 * side - tg.z * 1.0), target: V(ahead.x, 0.05, ahead.z) };
+            const { p, t: tg } = along(u), ahead = along(Math.min(1, u + 0.15)).p;
+            return { pos: V(p[0] - tg[1] * 1.7 * side - tg[0] * 1.0, 1.55, p[1] + tg[0] * 1.7 * side - tg[1] * 1.0), target: V(ahead[0], 0.05, ahead[1]) };
           },
           dur: len,
         };
@@ -142,7 +156,7 @@ export class Director {
       ['detail', features.length ? 1.5 : 0, () => {
         const o = pick(features);
         const h = (CATALOG[o.type].h || 0.5) * (o.s || 1);
-        return { at: orbit(V(o.x, 0, o.z), rand(1.6, 2.2) + (CATALOG[o.type].radius || 0.4), Math.max(0.9, h * 0.8), rand(0, 6.3), rand(0.5, 0.8), Math.min(h * 0.6, 1.2)), dur: len * 0.9 };
+        return { at: orbit(V(o.x, 0, o.z), rand(1.6, 2.2) + footprint(o) / (o.s || 1), Math.max(0.9, h * 0.8), rand(0, 6.3), rand(0.5, 0.8), Math.min(h * 0.6, 1.2)), dur: len * 0.9 };
       }],
     ].filter(([k, w]) => w > 0 && k !== this.lastKind);
 
@@ -173,7 +187,7 @@ export class Director {
         const c = CATALOG[o.type];
         if (!c) continue;
         const sc = o.s || 1;
-        if (Math.hypot(p.x - o.x, p.z - o.z) < c.radius * sc + 0.3 && p.y < (c.h || 0.5) * sc + 0.3) return false;
+        if (Math.hypot(p.x - o.x, p.z - o.z) < footprint(o) + 0.3 && p.y < (c.h || 0.5) * sc + 0.3) return false;
       }
     }
     return true;
