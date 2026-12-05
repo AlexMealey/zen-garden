@@ -5,11 +5,12 @@ import { defaultState } from './defaults.js';
 import { encodeShare, shareable, downloadJSON, pickJSONFile, saveNow } from './storage.js';
 import { fmtHour } from './util.js';
 import { PRESET_LABELS, gfxFrom, matchPreset } from './gfx.js';
+import { LIMITS, settlePond, streamPath } from './waterlayout.js';
 
 const TABS = [
   ['tree', 'Tree'], ['gravel', 'Gravel'], ['objects', 'Objects'], ['water', 'Water'], ['sky', 'Sky'], ['settings', '⚙'],
 ];
-const TAB_MODE = { tree: 'shape', gravel: 'rake', objects: 'place' };
+const TAB_MODE = { tree: 'shape', gravel: 'rake', objects: 'place', water: 'place' };
 const MODE_TAB = { shape: 'tree', rake: 'gravel', place: 'objects' };
 
 // ---------- tiny DOM helpers ----------
@@ -228,9 +229,11 @@ export function setupUI(app) {
         render();
       } }, h('span', {}, c.icon), c.label)));
     const kids = [section('Add to the garden',
-      note(app.armed ? `Tap the ground to place a ${CATALOG[app.armed].label.toLowerCase()}. Tap the item again to stop.` : 'Pick an item, then tap the ground. Drag anything (the bonsai too) to move it.'),
+      note(app.armed ? `Tap the ground to place a ${(CATALOG[app.armed]?.label || app.armed).toLowerCase()}. Tap the item again to stop.` : 'Pick an item, then tap the ground. Drag anything (the bonsai, ponds and streams too) to move it.'),
       grid)];
     const id = app.selectedObj;
+    const wsel = app.parseSel?.(id);
+    if (wsel) kids.push(waterPanel(wsel));
     const o = id != null && id !== 'tree' ? s.objects.find((x) => x.id === id) : null;
     if (o) {
       kids.push(section('Selected',
@@ -247,6 +250,10 @@ export function setupUI(app) {
           ),
           slider('Size', o.s || 1, { min: 0.4, max: 2.2, step: 0.05, fmt: (v) => Math.round(v * 100) + '%',
             onInput: (v) => { o.s = v; live('objects'); }, onChange: () => done() }),
+          o.type === 'bridge' ? slider('Length', o.len || 1.5, { min: 1, max: 3.2, step: 0.05, fmt: (v) => v.toFixed(2) + ' m',
+            onInput: (v) => { o.len = v; live('objects'); }, onChange: () => done() }) : null,
+          o.type === 'bridge' ? slider('Width', o.w || 0.62, { min: 0.4, max: 1, step: 0.02, fmt: (v) => Math.round(v * 100) + ' cm',
+            onInput: (v) => { o.w = v; live('objects'); }, onChange: () => done() }) : null,
           note('Shift + scroll or Q / E also rotates it. Delete removes it.'),
         )));
     } else if (id === 'tree') {
@@ -259,15 +266,28 @@ export function setupUI(app) {
     return kids;
   }
   function rotateSelected(da) {
-    const o = S().objects.find((x) => x.id === app.selectedObj);
+    const wsel = app.parseSel?.(app.selectedObj);
+    const o = wsel ? (wsel.kind === 'pond' ? app.waterItem('pond', wsel.id) : null) : S().objects.find((x) => x.id === app.selectedObj);
     if (!o) return;
-    o.r = Math.round(((o.r || 0) + da) * 1000) / 1000;
-    live('objects');
+    if (wsel) { o.rot = Math.round(((o.rot || 0) + da) * 1000) / 1000; settlePond(S().water, o, S().tree); live('water'); }
+    else { o.r = Math.round(((o.r || 0) + da) * 1000) / 1000; live('objects'); }
     clearTimeout(rotateSelected.t);
     rotateSelected.t = setTimeout(() => store.commit(), 400);
   }
   function deleteSelected() {
     const s = S();
+    const wsel = app.parseSel?.(app.selectedObj);
+    if (wsel) {
+      const w = s.water;
+      if (wsel.kind === 'pond') {
+        w.ponds = w.ponds.filter((p) => p.id !== wsel.id);
+        for (const st of w.streams) if (st.pond === wsel.id) st.pond = 'auto';
+      } else w.streams = w.streams.filter((st) => st.id !== wsel.id);
+      app.selectObject(null);
+      done('water');
+      render();
+      return;
+    }
     const i = s.objects.findIndex((x) => x.id === app.selectedObj);
     if (i < 0) return;
     s.objects.splice(i, 1);
@@ -276,24 +296,119 @@ export function setupUI(app) {
   }
 
   // ---------- Water ----------
-  function waterTab() {
+  const KOI_STYLES = [['mixed', 'Mixed'], ['kohaku', 'Kohaku'], ['ogon', 'Ogon'], ['showa', 'Showa'], ['tancho', 'Tancho']];
+  const feedPond = (p) => app.koi.feed(p.x + (Math.random() - 0.5) * 0.6, p.z + (Math.random() - 0.5) * 0.6, app.water.surfaceY());
+
+  /** Settings for the selected pond or stream (shown in the Objects and Water tabs). */
+  function waterPanel(sel) {
     const w = S().water;
-    return [
-      section('Koi',
-        slider('Number of koi', w.koi, { min: 0, max: 12, step: 1, onInput: (v) => { w.koi = v; live('water'); }, onChange: () => done() }),
-        seg([['mixed', 'Mixed'], ['kohaku', 'Kohaku'], ['ogon', 'Ogon'], ['showa', 'Showa'], ['tancho', 'Tancho']], w.koiStyle, (v) => { w.koiStyle = v; done('water'); }),
-        h('div', { class: 'btns' }, btn('🍙 Feed the koi', () => {
-          const { POND } = app.layout;
-          app.koi.feed(POND.x + (Math.random() - 0.5) * 0.6, POND.z + (Math.random() - 0.5) * 0.6, app.water.surfaceY());
-        }, 'primary')),
-        note('In View mode, tap the pond to drop food where you like.'),
+    const item = app.waterItem(sel.kind, sel.id);
+    if (!item) return null;
+    if (sel.kind === 'pond') {
+      const p = item, n = w.ponds.indexOf(p) + 1;
+      const shaped = p.shape !== 'round';
+      return section('Selected', h('div', { class: 'selbox' },
+        h('h4', {}, `Pond ${n}`),
+        slider('Size', p.r, { min: LIMITS.rMin, max: LIMITS.rMax, step: 0.05, fmt: (v) => v.toFixed(2) + ' m',
+          onInput: (v) => { p.r = v; settlePond(w, p, S().tree); live('water'); }, onChange: () => done() }),
+        seg([['round', 'Round'], ['oval', 'Oval'], ['organic', 'Organic']], p.shape, (v) => { p.shape = v; settlePond(w, p, S().tree); done('water'); render(); }),
+        p.shape === 'oval' ? slider('Stretch', p.stretch || 1.4, { min: 1.05, max: 2.2, step: 0.05, fmt: (v) => v.toFixed(2) + '×',
+          onInput: (v) => { p.stretch = v; settlePond(w, p, S().tree); live('water'); }, onChange: () => done() }) : null,
+        h('div', { class: 'btns' },
+          shaped ? btn('⟲', () => rotateSelected(-0.3927)) : null,
+          shaped ? btn('⟳', () => rotateSelected(0.3927)) : null,
+          p.shape === 'organic' ? btn('🎲 Reshape', () => { p.seed = 1 + Math.floor(Math.random() * 90); settlePond(w, p, S().tree); done('water'); }) : null,
+          btn('🗑 Delete pond', () => deleteSelected(), 'danger'),
+        ),
+        note(`Drag the pond to move it; drag the white handle to resize${shaped ? ' and turn' : ''} it.`),
+        h('h4', {}, 'Koi & plants'),
+        slider('Number of koi', p.koi, { min: 0, max: 12, step: 1, onInput: (v) => { p.koi = v; live('water'); }, onChange: () => done() }),
+        seg(KOI_STYLES, p.koiStyle, (v) => { p.koiStyle = v; done('water'); }),
+        slider('Lily pads', p.lilies, { min: 0, max: 12, step: 1, onInput: (v) => { p.lilies = v; live('water'); }, onChange: () => done() }),
+        toggle('Lotus flowers', p.lotus, (v) => { p.lotus = v; done('water'); }),
+        h('div', { class: 'btns' }, btn('🍙 Feed these koi', () => feedPond(p), 'primary')),
+      ));
+    }
+    const st = item, n = w.streams.indexOf(st) + 1;
+    const bendIns = () => {
+      // add a bend in the middle of the longest stretch
+      const P = streamPath(w, st, 70);
+      const ctrl = [st.src, ...st.pts, ...(P.target ? [P.pts[P.pts.length - 1]] : [])];
+      let bi = 0, bl = -1;
+      for (let i = 0; i < ctrl.length - 1; i++) {
+        const l = Math.hypot(ctrl[i + 1][0] - ctrl[i][0], ctrl[i + 1][1] - ctrl[i][1]);
+        if (l > bl) { bl = l; bi = i; }
+      }
+      const m = [(ctrl[bi][0] + ctrl[bi + 1][0]) / 2, (ctrl[bi][1] + ctrl[bi + 1][1]) / 2].map((v) => Math.round(v * 100) / 100);
+      st.pts.splice(bi, 0, m);
+      done('water'); render();
+    };
+    const bendDel = () => { st.pts.splice(Math.floor((st.pts.length - 1) / 2), 1); done('water'); render(); };
+    return section('Selected', h('div', { class: 'selbox' },
+      h('h4', {}, `Stream ${n}`),
+      slider('Width', st.w, { min: LIMITS.wMin, max: LIMITS.wMax, step: 0.02, fmt: (v) => Math.round(v * 100) + ' cm',
+        onInput: (v) => { st.w = v; live('water'); }, onChange: () => done() }),
+      slider('Meander', st.meander || 0, { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%',
+        onInput: (v) => { st.meander = v; live('water'); }, onChange: () => done() }),
+      w.ponds.length
+        ? h('div', { class: 'opt' }, h('div', { class: 'lab' }, 'Flows into'),
+          seg([['auto', 'Nearest'], ...w.ponds.map((p, i) => [p.id, `Pond ${i + 1}`])], st.pond, (v) => { st.pond = v; done('water'); }))
+        : note('There are no ponds, so it ends in a small stone pool.'),
+      h('div', { class: 'btns' },
+        st.pts.length < LIMITS.bends ? btn('+ Bend', bendIns) : null,
+        st.pts.length > 1 ? btn('− Bend', bendDel) : null,
+        btn('🗑 Delete stream', () => deleteSelected(), 'danger'),
       ),
-      section('Pond & stream',
-        slider('Lily pads', w.lilies, { min: 0, max: 12, step: 1, onInput: (v) => { w.lilies = v; live('water'); }, onChange: () => done() }),
-        toggle('Lotus flowers', w.lotus, (v) => { w.lotus = v; done('water'); }),
-        slider('Stream flow', w.flow, { min: 0, max: 2, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { w.flow = v; live('water'); }, onChange: () => done() }),
-      ),
-    ];
+      note('Drag the stream to move it. Drag the blue handle to move the waterfall and the white ones to reroute it.'),
+    ));
+  }
+
+  function waterTab() {
+    const s = S(), w = s.water;
+    const sel = app.parseSel?.(app.selectedObj);
+    const chips = (list, kind, label) => h('div', { class: 'btns' }, ...list.map((it, i) =>
+      btn(`${label} ${i + 1}`, () => { mode('place', true); app.selectObject(`${kind}:${it.id}`); render(); }, sel && sel.kind === kind && sel.id === it.id ? 'primary' : '')));
+    const arm = (kind, msg) => {
+      mode('place', true);
+      app.armed = app.armed === kind ? null : kind;
+      if (app.armed) app.toast(msg);
+      render();
+    };
+    const armBtn = (kind, label, msg) => btn(app.armed === kind ? 'Tap the ground…' : label, () => arm(kind, msg), app.armed === kind ? 'primary' : '');
+    const bridges = s.objects.filter((o) => o.type === 'bridge');
+    const kids = [];
+    if (sel) kids.push(waterPanel(sel));
+    kids.push(
+      section('Ponds',
+        w.ponds.length ? chips(w.ponds, 'pond', 'Pond') : note('No ponds. Streams end in a small stone pool.'),
+        h('div', { class: 'btns' },
+          w.ponds.length < LIMITS.ponds ? armBtn('pond', '+ Add pond', 'Tap the ground to place a pond') : null,
+          w.ponds.length ? btn('Remove all ponds', () => {
+            w.ponds = [];
+            for (const st of w.streams) st.pond = 'auto';
+            app.selectObject(null); done('water'); render();
+          }, 'danger') : null)),
+      section('Streams',
+        w.streams.length ? chips(w.streams, 'stream', 'Stream') : note('No streams.'),
+        h('div', { class: 'btns' },
+          w.streams.length < LIMITS.streams ? armBtn('stream', '+ Add stream', 'Tap where the waterfall should be') : null,
+          w.streams.length ? btn('Remove all streams', () => { w.streams = []; app.selectObject(null); done('water'); render(); }, 'danger') : null),
+        w.streams.length ? slider('Stream flow', w.flow, { min: 0, max: 2, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { w.flow = v; live('water'); }, onChange: () => done() }) : null),
+      section('Bridges',
+        note(`${bridges.length ? `${bridges.length} bridge${bridges.length > 1 ? 's' : ''}. ` : ''}Drop a bridge on a stream or pond and it turns to cross it.`),
+        h('div', { class: 'btns' },
+          armBtn('bridge', '+ Add bridge', 'Tap a stream or pond to place a bridge'),
+          bridges.length ? btn('Remove all bridges', () => {
+            s.objects = s.objects.filter((o) => o.type !== 'bridge');
+            if (bridges.some((b) => b.id === app.selectedObj)) app.selectObject(null);
+            done('objects'); render();
+          }, 'danger') : null)),
+    );
+    if (!sel && w.ponds.some((p) => p.koi > 0)) {
+      kids.push(section('Koi', note('Select a pond to set its koi and lilies. In View mode, tap a pond to feed it.'),
+        h('div', { class: 'btns' }, btn('🍙 Feed all koi', () => w.ponds.forEach(feedPond), 'primary'))));
+    }
+    return kids;
   }
 
   // ---------- Sky ----------
@@ -387,7 +502,7 @@ export function setupUI(app) {
 
   // ---------- wiring ----------
   app.onSelectBranch = (path) => { selectedBranch = path; if (tab === 'tree') render(); };
-  app.onSelectObject = () => { if (tab === 'objects') render(); };
+  app.onSelectObject = () => { if (tab === 'objects' || tab === 'water') render(); };
   app.onModeChange = (m) => { if (m !== 'view') app.director.stop(); };
   app.ui = { mode, deleteSelected, rotateSelected, render, toggleDrift: () => app.director.toggle(), togglePip: () => togglePip() };
 

@@ -1,8 +1,7 @@
 // Fixed garden layout + object catalogue metadata (no three.js here, so it is cheap to import anywhere).
 
 export const HALF = 5;                          // courtyard is 10 x 10 m
-export const POND = { x: 2.3, z: 2.15, r: 1.35 };
-export const STREAM_PTS = [[4.45, -4.35], [3.55, -3.15], [4.05, -1.85], [3.2, -0.6], [2.75, 0.85]];
+// Ponds and streams are editable and live in state.water (see waterlayout.js).
 export const PLINTH_R = 0.62;
 
 // radius: footprint (m); h: rough height (m), used by the auto camera to avoid flying through things
@@ -20,5 +19,7 @@ export const CATALOG = {
   basin:   { label: 'Water basin',   icon: '◎', radius: 0.32, h: 0.45 },
 };
 
+/** Footprint radius (m) of a placed object, including its size and (for bridges) its length. */
+export const footprint = (o) => (o.type === 'bridge' ? (o.len || 1.5) / 2 + 0.05 : CATALOG[o.type]?.radius || 0.4) * (o.s || 1);
+
 export const inCourt = (x, z, m = 0.25) => Math.abs(x) < HALF - m && Math.abs(z) < HALF - m;
-export const inPond = (x, z, pad = 0) => Math.hypot(x - POND.x, z - POND.z) < POND.r + pad;

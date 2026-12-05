@@ -1,5 +1,6 @@
 import { straightLines, rockRipples } from './patterns.js';
 import { gfxFrom, detectPreset } from './gfx.js';
+import { defaultWater } from './waterlayout.js';
 
 
 export function defaultState({ withStrokes = true } = {}) {
@@ -34,7 +35,7 @@ export function defaultState({ withStrokes = true } = {}) {
       o('stone', 0.05, 3.05, 2.4, 1, 3),
       o('stone', -0.1, 2.3, 0.7, 0.85, 4),
     ],
-    water: { koi: 6, koiStyle: 'mixed', lilies: 5, lotus: true, flow: 1 },
+    water: defaultWater(),
     sky: { hour: 16.6, auto: false, speed: 1 },
     season: 'spring',
     weather: 'clear',

@@ -19,7 +19,7 @@ import { PiP } from './pip.js';
 import { globalUniforms, clamp } from './util.js';
 import { PRESETS, detectPreset } from './gfx.js';
 import { makeTicker } from './ticker.js';
-import { HALF, POND } from './layout.js';
+import { HALF } from './layout.js';
 
 const canvas = document.getElementById('c');
 // MSAA can only be chosen when the WebGL context is created, so read the saved setting first.
@@ -58,6 +58,7 @@ const gravel = new Gravel(scene, renderer);
 const sky = new Sky(scene, renderer);
 const bonsai = new Bonsai(scene);
 const water = new Water(scene);
+water.camera = camera; // keeps edit handles a constant size on screen
 const koi = new Koi(scene);
 const objects = new Objects(scene);
 const weather = new Weather(scene);
@@ -65,7 +66,7 @@ const audio = new Ambience();
 
 const app = {
   THREE, renderer, scene, camera, controls, canvas, courtyard, gravel, sky, bonsai, water, koi, objects, weather, audio,
-  store, mode: 'view', HOME, env: null, maxLights: 4, layout: { POND },
+  store, mode: 'view', HOME, env: null, maxLights: 4,
   aaAtStart: startAA, gfx: null, dynScale: 1, shadowDirty: true,
   power: 'active', powerScale: 1, userPaused: false, needsRender: true,
   toast(msg) {
@@ -145,7 +146,7 @@ store.subscribe((sections, source) => {
   if (has('strokes')) gravel.apply(s.strokes);
   if (has('tree')) bonsai.build(s.tree);
   if (has('objects')) objects.apply(s.objects);
-  if (has('water')) { water.apply(s.water); koi.apply(s.water); }
+  if (has('water')) { water.apply(s.water); koi.apply(s.water); gravel.setPonds(s.water.ponds); app.shadowDirty = true; }
   if (has('season')) {
     bonsai.setSeason(s.season); objects.setSeason(s.season); courtyard.setSeason(s.season); weather.setSeason(s.season);
   }
@@ -201,7 +202,7 @@ app.onPipResize = () => { if (app.power === 'pip' && document.hidden) resize(); 
 const clock = new THREE.Clock();
 let saveTimer = 0, simTime = 0;
 /** One simulation + render step. Driven by requestAnimationFrame, or by the PiP worker while hidden. */
-const audioEnv = (env, s) => ({ night: env?.night || 0, rain: env?.rain || 0, wind: s.weather === 'rain' ? 0.8 : 0.45, flow: s.water.flow });
+const audioEnv = (env, s) => ({ night: env?.night || 0, rain: env?.rain || 0, wind: s.weather === 'rain' ? 0.8 : 0.45, flow: s.water.streams.length ? s.water.flow : 0 });
 let sunShadowAt = 0, sunShadowPending = false;
 function step() {
   const raw = Math.min(clock.getDelta(), 0.05);
@@ -221,6 +222,10 @@ function step() {
     }
     const env = sky.update(dt, s.sky.hour, s.weather, camera);
     app.env = env;
+    if (app.waterDirty) { // live pond/stream drags: rebuild at most once per frame
+      app.waterDirty = false;
+      water.apply(s.water); koi.apply(s.water); gravel.setPonds(s.water.ponds); app.shadowDirty = true;
+    }
     water.update(dt, env);
     koi.update(dt, t, water);
     objects.update(dt, t, env, app.maxLights);
