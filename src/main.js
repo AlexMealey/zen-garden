@@ -17,13 +17,18 @@ import { setupUI } from './ui.js';
 import { Director } from './director.js';
 import { PiP } from './pip.js';
 import { globalUniforms, clamp } from './util.js';
+import { PRESETS, detectPreset } from './gfx.js';
 import { HALF, POND } from './layout.js';
 
 const canvas = document.getElementById('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+// MSAA can only be chosen when the WebGL context is created, so read the saved setting first.
+const startAA = loadLocal()?.settings?.gfx?.aa ?? PRESETS[detectPreset()].aa;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: startAA, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // re-rendered only when something that casts shadows changes
+const fpsEl = document.getElementById('fps');
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 300);
@@ -59,6 +64,7 @@ const audio = new Ambience();
 const app = {
   THREE, renderer, scene, camera, controls, canvas, courtyard, gravel, sky, bonsai, water, koi, objects, weather, audio,
   store, mode: 'view', HOME, env: null, maxLights: 4, layout: { POND },
+  aaAtStart: startAA, gfx: null, dynScale: 1, shadowDirty: true,
   toast(msg) {
     const el = document.getElementById('toast');
     el.textContent = msg;
@@ -87,12 +93,31 @@ const app = {
     this.flyTo(target, pos);
   },
   home() { this.flyTo(HOME.target.clone(), HOME.pos.clone()); },
-  applyQuality(q) {
-    const high = q === 'high';
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, high ? 2 : 1.25));
-    sky.setShadowSize(high ? 2048 : 1024);
-    weather.setQuality(high ? 1 : 0);
-    app.maxLights = high ? 4 : 2;
+  /** Apply graphics settings (see gfx.js): resolution, shadows, lantern lights, particles, frame cap. */
+  applyGraphics(g) {
+    app.gfx = g;
+    if (g.scale !== 'auto') app.dynScale = g.scale;
+    else if (app._lastScale !== 'auto') app.dynScale = 1;
+    app._lastScale = g.scale;
+    app.applyPixelRatio();
+    const on = g.shadows !== 'off';
+    const type = g.shadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (renderer.shadowMap.enabled !== on || renderer.shadowMap.type !== type) {
+      renderer.shadowMap.enabled = on;
+      renderer.shadowMap.type = type;
+      sky.sun.castShadow = on;
+      scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+    }
+    sky.setShadowSize(g.shadows === 'soft' ? 2048 : 1024);
+    objects.setLightCount(g.lights);
+    app.maxLights = g.lights;
+    weather.setQuality(g.particles);
+    fpsEl.hidden = !g.showFps;
+    app.shadowDirty = true;
+  },
+  applyPixelRatio() {
+    const base = Math.min(window.devicePixelRatio || 1, app.gfx.cap);
+    renderer.setPixelRatio(Math.max(0.35, base * app.dynScale));
     resize();
   },
 };
@@ -113,9 +138,11 @@ store.subscribe((sections, source) => {
     bonsai.setSeason(s.season); objects.setSeason(s.season); courtyard.setSeason(s.season); weather.setSeason(s.season);
   }
   if (has('settings')) {
-    if (app._quality !== s.settings.quality) { app._quality = s.settings.quality; app.applyQuality(s.settings.quality); }
+    const key = JSON.stringify(s.settings.gfx);
+    if (app._gfxKey !== key) { app._gfxKey = key; app.applyGraphics(s.settings.gfx); }
     audio.setVolume(s.settings.volume);
   }
+  if (has('tree') || has('objects') || has('season')) app.shadowDirty = true;
   if (source === 'load') weather.settle(s);
   if (!sections.every((k) => k === 'history')) saveSoon(s);
 });
@@ -180,16 +207,66 @@ function step() {
     audio.update(dt, { night: env.night, rain: env.rain, wind: s.weather === 'rain' ? 0.8 : 0.45, flow: s.water.flow });
     director.update(dt);
     if (s.settings.theme === 'garden') app.applyTheme?.();
+    if (env.shadowMoved || app.shadowDirty) { renderer.shadowMap.needsUpdate = true; app.shadowDirty = false; }
   }
   if (!director.active) controls.update();
   renderer.render(scene, camera);
   pip.capture(false, dt);
 }
 app.tick = step;
-function frame() {
-  step();
+
+// Frame-rate cap: skip animation frames until the interval has passed (keeps the average rate exact).
+let nextFrame = 0;
+function frame(now) {
   requestAnimationFrame(frame);
+  const cap = app.gfx?.fps || 0;
+  if (cap) {
+    const interval = 1000 / cap;
+    if (now < nextFrame - 1.5) return;
+    nextFrame = Math.max(nextFrame + interval, now);
+  }
+  step();
+  monitor(now);
 }
+
+// Dynamic resolution: measure FPS each second; lower the render scale when frames are slow,
+// raise it again when there is headroom (but don't immediately retry a level that was too slow).
+const perf = { frames: 0, t0: 0, fps: 0, low: 0, high: 0, ceiling: 1, ceilingUntil: 0, settleUntil: 0 };
+app.perf = perf;
+function monitor(now) {
+  perf.frames++;
+  if (!perf.t0) { perf.t0 = now; perf.settleUntil = now + 3000; }
+  const el = now - perf.t0;
+  if (el < 1000) return;
+  perf.fps = (perf.frames * 1000) / el;
+  perf.frames = 0; perf.t0 = now;
+  const g = app.gfx;
+  if (!g) return;
+  if (g.showFps) fpsEl.textContent = `${Math.round(perf.fps)} fps · ${Math.round(renderer.getPixelRatio() * 100)}% res`;
+  if (g.scale !== 'auto' || now < perf.settleUntil) return;
+  const target = (g.fps || 60) * 0.88;
+  if (perf.fps < target) { perf.low++; perf.high = 0; } else { perf.high++; perf.low = 0; }
+  if (perf.low >= 2 && perf.dropFps && perf.fps < perf.dropFps * 1.08) {
+    // The last step down didn't help, so the limit isn't the GPU (e.g. browser battery saver or
+    // a 50 Hz screen capping frames). Go back up and leave the resolution alone for a while.
+    app.dynScale = perf.dropFrom;
+    perf.dropFps = 0; perf.low = 0;
+    perf.settleUntil = now + 60000;
+    app.applyPixelRatio();
+  } else if (perf.low >= 2 && app.dynScale > 0.5) {
+    perf.dropFps = perf.fps; perf.dropFrom = app.dynScale;
+    perf.ceiling = app.dynScale;          // this level was too slow
+    perf.ceilingUntil = now + 30000;      // don't go back to it for a while
+    app.dynScale = Math.max(0.5, +(app.dynScale - 0.1).toFixed(2));
+    perf.low = 0;
+    app.applyPixelRatio();
+  } else if (perf.high >= 4 && app.dynScale < 1) {
+    const next = Math.min(1, +(app.dynScale + 0.05).toFixed(2));
+    if (now > perf.ceilingUntil || next < perf.ceiling) { app.dynScale = next; perf.dropFps = 0; app.applyPixelRatio(); }
+    perf.high = 0;
+  }
+}
+document.addEventListener('visibilitychange', () => { perf.t0 = 0; perf.frames = 0; });
 
 window.addEventListener('pagehide', () => store.s && saveNow(store.s));
 document.addEventListener('visibilitychange', () => { if (document.hidden && store.s) saveNow(store.s); });

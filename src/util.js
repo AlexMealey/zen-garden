@@ -1,4 +1,54 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
+
+/**
+ * Merge the static meshes under `root` into one mesh per (material, shadow flags, seeThrough),
+ * which cuts draw calls drastically. Subtrees whose root has `userData.noMerge` are left alone,
+ * as are invisible-material meshes (picking proxies) and meshes with `userData.kind`.
+ * With `remove: false` the originals are kept (and returned) so the caller can hide/show them.
+ */
+export function mergeStatic(root, { remove = true } = {}) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const buckets = new Map();
+  const sources = [];
+  const m = new THREE.Matrix4();
+  const visit = (o) => {
+    if (o !== root && o.userData.noMerge) return;
+    if (o.isMesh && o !== root && o.visible && !Array.isArray(o.material) && o.material.visible !== false && !o.userData.kind) {
+      const mt = o.material;
+      const seeThrough = !!o.userData.seeThrough;
+      const key = `${mt.uuid}|${o.castShadow}|${o.receiveShadow}|${seeThrough}`;
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      g.applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld));
+      const keep = ['position', 'normal', mt.vertexColors && 'color', mt.map && 'uv'];
+      for (const name of Object.keys(g.attributes)) if (!keep.includes(name)) g.deleteAttribute(name);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (mt.vertexColors && !g.attributes.color) {
+        g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
+      }
+      if (!buckets.has(key)) buckets.set(key, { mt, cast: o.castShadow, recv: o.receiveShadow, seeThrough, geos: [] });
+      buckets.get(key).geos.push(g);
+      sources.push(o);
+    }
+    for (const c of o.children) visit(c);
+  };
+  visit(root);
+  if (remove) for (const o of sources) { o.removeFromParent(); if (!o.userData.sharedGeo) o.geometry.dispose(); }
+  const merged = [];
+  for (const b of buckets.values()) {
+    const geo = mergeGeometries(b.geos);
+    b.geos.forEach((g) => g.dispose());
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, b.mt);
+    mesh.castShadow = b.cast;
+    mesh.receiveShadow = b.recv;
+    if (b.seeThrough) mesh.userData.seeThrough = true;
+    root.add(mesh);
+    merged.push(mesh);
+  }
+  return { merged, sources };
+}
 
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const lerp = (a, b, t) => a + (b - a) * t;

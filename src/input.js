@@ -119,7 +119,7 @@ export function setupInput(app) {
       }
     } else if (g.kind === 'bend') {
       const p = bonsai.dragPoint(g.branch, ray, camera);
-      if (p && bonsai.bendToward(g.branch, p)) g.changed = true;
+      if (p && bonsai.bendToward(g.branch, p)) { g.changed = true; app.shadowDirty = true; }
     } else if (g.kind === 'move' || g.kind === 'moveTree') {
       const p = groundPoint();
       if (!p) return;
@@ -135,6 +135,7 @@ export function setupInput(app) {
       o.x = Math.round(x * 100) / 100; o.z = Math.round(z * 100) / 100;
       if (g.kind === 'move') { objects.apply(s.objects); } else { bonsai.root.position.set(o.x, 0, o.z); }
       g.changed = true;
+      app.shadowDirty = true;
     }
   });
 

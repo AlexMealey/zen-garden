@@ -15,19 +15,22 @@ const KEYS = [
 ];
 const COLOR_KEYS = ['top', 'hor', 'bot', 'fog', 'light', 'hs', 'hg'];
 const NUM_KEYS = ['li', 'hi', 'exp', 'stars'];
-const _cA = new THREE.Color(), _cB = new THREE.Color();
 const RAIN_GREY = new THREE.Color('#7f8892');
+const _grey = new THREE.Color();
+// Parse the keyframe colours once; sample() writes into one reused object (no per-frame garbage).
+const PARSED = KEYS.map((k) => Object.fromEntries(COLOR_KEYS.map((c) => [c, new THREE.Color(k[c])])));
+const OUT = Object.fromEntries(COLOR_KEYS.map((c) => [c, new THREE.Color()]));
 
 function sample(h) {
   let i = 0;
   while (i < KEYS.length - 2 && KEYS[i + 1].h <= h) i++;
   const a = KEYS[i], b = KEYS[i + 1];
   const t = smoothstep(0, 1, (h - a.h) / (b.h - a.h));
-  const out = {};
-  for (const k of COLOR_KEYS) out[k] = _cA.set(a[k]).clone().lerp(_cB.set(b[k]), t);
-  for (const k of NUM_KEYS) out[k] = lerp(a[k], b[k], t);
-  return out;
+  for (const k of COLOR_KEYS) OUT[k].lerpColors(PARSED[i][k], PARSED[i + 1][k], t);
+  for (const k of NUM_KEYS) OUT[k] = lerp(a[k], b[k], t);
+  return OUT;
 }
+const _sunDir = new THREE.Vector3(), _moonDir = new THREE.Vector3();
 
 export class Sky {
   constructor(scene, renderer) {
@@ -93,6 +96,7 @@ export class Sky {
   }
 
   setShadowSize(n) {
+    if (this.sun.shadow.mapSize.x === n) return;
     this.sun.shadow.mapSize.set(n, n);
     if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
   }
@@ -101,13 +105,16 @@ export class Sky {
     const k = sample(((hour % 24) + 24) % 24);
     this.rainAmt += ((weather === 'rain' ? 1 : weather === 'snow' ? 0.45 : 0) - this.rainAmt) * Math.min(1, dt * 0.8);
     const r = this.rainAmt;
-    for (const c of ['top', 'hor', 'bot', 'fog']) k[c].lerp(RAIN_GREY.clone().multiplyScalar(0.25 + 0.75 * Math.max(0.15, (k.li / 2.9))), r * 0.65);
+    if (r > 0.001) {
+      _grey.copy(RAIN_GREY).multiplyScalar(0.25 + 0.75 * Math.max(0.15, (k.li / 2.9)));
+      for (const c of ['top', 'hor', 'bot', 'fog']) k[c].lerp(_grey, r * 0.65);
+    }
 
     // Sun path: rises in the east (-x) at 6, sets west (+x) at 18, slightly to the south (+z, toward camera)
     const a = ((hour - 6) / 12) * Math.PI;
-    const sunDir = new THREE.Vector3(-Math.cos(a), Math.sin(a), 0.55).normalize();
+    const sunDir = _sunDir.set(-Math.cos(a), Math.sin(a), 0.55).normalize();
     const moonA = a + Math.PI;
-    const moonDir = new THREE.Vector3(-Math.cos(moonA) * 0.8, Math.max(0.35, Math.sin(moonA)), -0.45).normalize();
+    const moonDir = _moonDir.set(-Math.cos(moonA) * 0.8, Math.max(0.35, Math.sin(moonA)), -0.45).normalize();
     const sunUp = sunDir.y > 0.0;
     const dir = sunUp ? sunDir : moonDir;
     const fade = sunUp ? smoothstep(0.0, 0.12, sunDir.y) : smoothstep(0.0, 0.12, -sunDir.y);
@@ -142,7 +149,9 @@ export class Sky {
     const env = this.env;
     env.hour = hour; env.night = night; env.rain = weather === 'rain' ? r : 0;
     env.light.copy(k.light);
-    env.sunDir.copy(dir);
+    // The shadow map only needs re-rendering when the light has visibly moved.
+    env.shadowMoved = env.sunDir.angleTo(dir) > 0.004;
+    if (env.shadowMoved) env.sunDir.copy(dir);
     env.hor = k.hor; env.top = k.top;
     return env;
   }

@@ -4,6 +4,7 @@ import { straightLines, waves, rockRipples } from './patterns.js';
 import { defaultState } from './defaults.js';
 import { encodeShare, shareable, downloadJSON, pickJSONFile, saveNow } from './storage.js';
 import { fmtHour } from './util.js';
+import { PRESET_LABELS, gfxFrom, matchPreset } from './gfx.js';
 
 const TABS = [
   ['tree', 'Tree'], ['gravel', 'Gravel'], ['objects', 'Objects'], ['water', 'Water'], ['sky', 'Sky'], ['settings', '⚙'],
@@ -61,6 +62,7 @@ export function setupUI(app) {
   let tab = 'tree';
   let selectedBranch = null;
   let installEvt = null;
+  let advancedOpen = false;
   const S = () => store.s;
 
   // Live update helpers: `live` re-applies a section without an undo step; `done` records one.
@@ -90,6 +92,41 @@ export function setupUI(app) {
       if (m !== app.mode) mode(m, true);
     }
     render();
+  }
+
+  // ---------- Graphics settings ----------
+  function graphicsSection(st) {
+    const g = st.gfx;
+    const preset = matchPreset(g);
+    const set = (patch) => {
+      st.gfx = { ...g, ...patch };
+      st.gfx.preset = matchPreset(st.gfx);
+      live('settings');
+      render();
+    };
+    const opt = (label, key, options) => h('div', { class: 'opt' }, h('div', { class: 'lab' }, label),
+      seg(options, g[key], (v) => set({ [key]: v })));
+    const presets = [...Object.entries(PRESET_LABELS)];
+    if (preset === 'custom') presets.push(['custom', 'Custom']);
+    const adv = h('details', { class: 'adv' }, h('summary', {}, 'Advanced'),
+      opt('Render scale', 'scale', [['auto', 'Auto'], [1, '100%'], [0.75, '75%'], [0.5, '50%']]),
+      note('Auto lowers the resolution a little when frames get slow, and raises it again when they recover.'),
+      opt('Sharpness limit', 'cap', [[2, 'Retina'], [1.5, '1.5×'], [1, '1×'], [0.75, '0.75×']]),
+      opt('Shadows', 'shadows', [['soft', 'Soft'], ['simple', 'Simple'], ['off', 'Off']]),
+      opt('Lantern lights', 'lights', [[4, '4'], [2, '2'], [0, 'Glow only']]),
+      opt('Particles', 'particles', [[1, 'All'], [0.6, 'Fewer'], [0.35, 'Few']]),
+      opt('Frame rate', 'fps', [[0, 'Unlimited'], [60, '60'], [30, '30']]),
+      toggle('Antialiasing', g.aa, (v) => set({ aa: v })),
+      g.aa !== app.aaAtStart ? h('div', { class: 'row' }, note('Antialiasing changes after a reload.'), btn('Reload', () => { saveNow(S()); location.reload(); })) : null,
+      toggle('Show FPS', !!g.showFps, (v) => set({ showFps: v })),
+    );
+    adv.open = advancedOpen;
+    adv.addEventListener('toggle', () => { advancedOpen = adv.open; });
+    return section('Graphics',
+      seg(presets, preset, (v) => { if (v !== 'custom') { st.gfx = gfxFrom(v, g.showFps); live('settings'); render(); } }),
+      note('Balanced and Low are lighter on laptops and phones: smaller shadows, fewer lights and a capped frame rate.'),
+      adv,
+    );
   }
 
   function render() {
@@ -313,9 +350,7 @@ export function setupUI(app) {
         slider('Volume', st.volume, { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { st.volume = v; app.audio.setVolume(v); }, onChange: () => live('settings') }),
         note('Water, wind, chimes, crickets at night, and rain. All of it is generated live.'),
       ),
-      section('Quality',
-        seg([['high', 'High'], ['low', 'Battery saver']], st.quality, (v) => { st.quality = v; live('settings'); }),
-      ),
+      graphicsSection(st),
       section('Save & share',
         note('Your garden saves itself on this device.'),
         h('div', { class: 'btns' },
