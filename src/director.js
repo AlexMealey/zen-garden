@@ -124,7 +124,7 @@ export class Director {
             const u = Math.min(0.98, u0 + 0.45 * k);
             const p = curve.getPointAt(u), tg = curve.getTangentAt(u);
             const ahead = curve.getPointAt(Math.min(1, u + 0.15));
-            return { pos: V(p.x - tg.z * 1.3 * side - tg.x * 0.8, 1.15, p.z + tg.x * 1.3 * side - tg.z * 0.8), target: V(ahead.x, 0.05, ahead.z) };
+            return { pos: V(p.x - tg.z * 1.7 * side - tg.x * 1.0, 1.55, p.z + tg.x * 1.7 * side - tg.z * 1.0), target: V(ahead.x, 0.05, ahead.z) };
           },
           dur: len,
         };
