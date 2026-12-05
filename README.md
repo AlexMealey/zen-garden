@@ -24,4 +24,4 @@ Then open http://localhost:8080.
 
 - Three.js r170 is vendored in `vendor/`, so the app needs no CDN.
 - After changing app files, bump `CACHE` in `sw.js` so installed copies update.
-- Shortcuts: V / R / B / P switch modes. Ctrl+Z / Ctrl+Shift+Z undo and redo. In Place mode, Q / E rotate and Delete removes the selected object.
+- Shortcuts: V / G / B / P switch modes. W A S D move the camera, Q / E turn it, R / F raise and lower it (hold Shift to go faster). Ctrl+Z / Ctrl+Shift+Z undo and redo. In Place mode, Z / X rotate and Delete removes the selected object.

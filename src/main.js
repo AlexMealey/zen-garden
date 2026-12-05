@@ -52,6 +52,45 @@ controls.addEventListener('change', () => {
   app.needsRender = true; // keeps drawing while paused and the view moves (only fires after setup)
 });
 
+// ---------- keyboard camera: WASD move, Q/E turn, R/F up and down ----------
+const FLY = { w: 1, a: 1, s: 1, d: 1, q: 1, e: 1, r: 1, f: 1 };
+const held = new Set();
+let flyFast = false; // Shift doubles the speed
+const typing = (e) => e.target.closest?.('input, textarea, select, [contenteditable]');
+window.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  flyFast = e.shiftKey;
+  if (!FLY[k] || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+  held.add(k);
+  app.director?.stop();
+  app.needsRender = true;
+});
+window.addEventListener('keyup', (e) => { flyFast = e.shiftKey; held.delete(e.key.toLowerCase()); });
+window.addEventListener('blur', () => held.clear());
+const flyStep = new THREE.Vector3(), flyFwd = new THREE.Vector3(), flyOff = new THREE.Vector3();
+/** Moves camera and target together; called every frame with real (unpaused) time. */
+function fly(dt) {
+  if (!held.size) return;
+  const t = controls.target, k = (key) => (held.has(key) ? 1 : 0);
+  flyOff.copy(camera.position).sub(t);
+  const dist = flyOff.length(), speed = (0.8 + dist * 0.22) * dt * (flyFast ? 2.5 : 1);
+  const turn = k('e') - k('q');
+  if (turn) { flyOff.applyAxisAngle(THREE.Object3D.DEFAULT_UP, -turn * 1.1 * dt); camera.position.copy(t).add(flyOff); }
+  flyFwd.set(-flyOff.x, 0, -flyOff.z).normalize(); // forward along the ground
+  const fwd = k('w') - k('s'), side = k('d') - k('a'), up = k('r') - k('f');
+  flyStep.set(flyFwd.x * fwd - flyFwd.z * side, up, flyFwd.z * fwd + flyFwd.x * side);
+  if (flyStep.lengthSq() > 0) {
+    if (fwd && side) flyStep.x *= Math.SQRT1_2, flyStep.z *= Math.SQRT1_2;
+    flyStep.multiplyScalar(speed);
+    // clamp the target to the garden, then move the camera by however far the target really moved
+    const ox = t.x, oy = t.y, oz = t.z;
+    t.x = clamp(t.x + flyStep.x, -HALF, HALF); t.z = clamp(t.z + flyStep.z, -HALF, HALF + 1); t.y = clamp(t.y + flyStep.y, 0, 2.5);
+    camera.position.x += t.x - ox; camera.position.y += t.y - oy; camera.position.z += t.z - oz;
+    if (up && t.y === oy) camera.position.y = clamp(camera.position.y + flyStep.y, t.y + 0.4, t.y + 20); // past the target's range: raise or lower the eye
+  }
+  app.needsRender = true;
+}
+
 // ---------- world ----------
 const courtyard = new Courtyard(scene);
 const gravel = new Gravel(scene, renderer);
@@ -244,7 +283,7 @@ function step() {
       if (sunDue) { sunShadowPending = false; sunShadowAt = now; }
     }
   }
-  if (!director.active) controls.update();
+  if (!director.active) { fly(raw); controls.update(); }
   renderer.render(scene, camera);
   pip.capture(false, dt);
 }
