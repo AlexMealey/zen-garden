@@ -1,4 +1,4 @@
-// Low-poly pandas that live in the garden.
+// Low-poly animals that live in the garden: red pandas, giant pandas and capybaras.
 //
 // Each animal is a small rig of pivots (body, neck, head, two-part legs and, for the red panda, a
 // tail chain) built from flat-shaded, vertex-coloured shapes. A behaviour routine (a generator,
@@ -9,10 +9,13 @@
 // eating bamboo sitting up and sleep most of the rest; red pandas are most active at dawn and dusk,
 // rest in trees, curl up with the tail over the face in the cold, sprawl out when it is warm, groom
 // after waking or eating, climb down head first and rear up on their hind legs when startled.
+// Capybaras live in families that rest huddled together, rest by the water in the morning, cool off
+// in it through the hottest hours (swimming with only eyes, ears and nostrils showing) and graze in
+// the late afternoon and evening; in winter they soak in a yuzu bath, as in Japanese zoos.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { HALF, SPECIES, footprint } from './layout.js';
-import { pushOutOfPonds, pondRadiusAt } from './waterlayout.js';
+import { pushOutOfPonds, pondRadiusAt, WATER_Y } from './waterlayout.js';
 import { mulberry32, rngFor, range, clamp } from './util.js';
 
 const TAU = Math.PI * 2;
@@ -22,12 +25,14 @@ const ease = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 /** Bell curve around an hour of the day (wraps at midnight). */
 const around = (h, c, w) => { const d = Math.min(Math.abs(h - c), 24 - Math.abs(h - c)); return Math.exp(-(d * d) / (2 * w * w)); };
 
-// ---------- body plans (metres, true scale) ----------
+// ---------- body plans (metres, modelled at true scale) ----------
+// k is how big each one is drawn in the garden: the big animals at 68%, the small ones at about 77%
+// (pups at 38%, being under half an adult's size), so they sit in proportion with the garden.
 // hipH: height of the hip pivot when standing · L: hip to shoulder · fUp/fLo, hUp/hLo: leg segments
 // neck/head: pivot offsets · reach: hip to nose (used when climbing down head first)
 const DIMS = {
   giantPanda: {
-    k: 0.85, spineZ: 0.3, hipH: 0.47, L: 0.58, legX: 0.18, fY: -0.02, hY: -0.04, fUp: 0.22, fLo: 0.2, hUp: 0.22, hLo: 0.19,
+    k: 0.68, spineZ: 0.3, hipH: 0.47, L: 0.58, legX: 0.18, fY: -0.02, hY: -0.04, fUp: 0.22, fLo: 0.2, hUp: 0.22, hLo: 0.19,
     bodyR: 0.3, neck: [0, 0.12, 0.84], head: [0, 0.02, 0.15], neckX: 0.32, headX: 0.02, toeIn: 0.22,
     stride: 0.62, speed: 0.3, turn: 1.5, radius: 0.5, amp: 0.36, knee: 0.55, sway: 0.15, roll: 0.05, bob: 0.012,
     sitPitch: -1.2, sitHip: 0.4, sitNeck: 1.1, lieHip: 0.27, sideHip: 0.31, ballHip: 0.36,
@@ -35,14 +40,25 @@ const DIMS = {
   },
   redPanda: {
     // stocky, with a big head and forelegs a little shorter than the hind legs, turned in (the waddle)
-    k: 0.9, spineZ: 0.1, hipH: 0.19, L: 0.2, legX: 0.064, fY: -0.012, hY: -0.02, fUp: 0.085, fLo: 0.07, hUp: 0.095, hLo: 0.075,
+    k: 0.765, spineZ: 0.1, hipH: 0.19, L: 0.2, legX: 0.064, fY: -0.012, hY: -0.02, fUp: 0.085, fLo: 0.07, hUp: 0.095, hLo: 0.075,
     bodyR: 0.108, neck: [0, 0.05, 0.285], head: [0, 0.035, 0.07], neckX: -0.12, headX: 0.12, toeIn: 0.16,
     stride: 0.24, speed: 0.27, turn: 3.2, radius: 0.22, amp: 0.5, knee: 0.75, sway: 0.03, roll: 0.03, bob: 0.008,
     sitPitch: -1.05, sitHip: 0.155, sitNeck: 0.95, lieHip: 0.095, sideHip: 0.1, rearHip: 0.27,
     tailBase: [0, 0.05, -0.115], tailSeg: 0.068, tailX: -0.15, tailLift: 0.05, reach: 0.46,
     eat: { upper: -1.65, lower: -1.25, splay: -0.3, neck: 0.3, head: 0.25 },
   },
+  capybara: {
+    // a barrel on short legs, level back and high rounded rump, no tail; big blunt head
+    k: 0.68, spineZ: 0.24, hipH: 0.386, L: 0.46, legX: 0.13, fY: -0.07, hY: -0.05, fUp: 0.15, fLo: 0.13, hUp: 0.17, hLo: 0.14,
+    bodyR: 0.24, neck: [0, 0.06, 0.52], head: [0, 0.04, 0.07], neckX: 0.12, headX: 0.04, toeIn: 0.04,
+    stride: 0.42, speed: 0.32, turn: 1.8, radius: 0.42, amp: 0.34, knee: 0.5, sway: 0.05, roll: 0.03, bob: 0.01,
+    sitPitch: -0.5, sitHip: 0.22, sitNeck: 0.4, lieHip: 0.23, sideHip: 0.25,
+    nose: 0.93, backTop: 0.24, swimY: -0.48, minPond: 0.7, // swimY: root height that leaves eyes, ears and nostrils out
+    eat: { upper: -1.2, lower: -1.0, splay: -0.2, neck: 0.2, head: 0.1 },
+  },
 };
+// Pups: the same body plan at under half the size, with a bigger head for their size (see buildCapy).
+DIMS.capybaraPup = { ...DIMS.capybara, k: 0.3825, pup: true, speed: 0.66, turn: 2.6, nose: 1.0, minPond: 0.45, swimY: -0.3 };
 
 // Each species is modelled at full size and drawn scaled by k; these lengths are used in the
 // world (walking, steering, climbing), so they are scaled here once.
@@ -50,7 +66,7 @@ for (const d of Object.values(DIMS)) for (const key of ['stride', 'speed', 'radi
 
 const KEYS = ['hipY', 'pitch', 'roll', 'flip', 'flipY', 'spineX', 'spineY', 'neckX', 'neckY', 'headX', 'headY', 'headZ',
   'flA', 'flB', 'flZ', 'frA', 'frB', 'frZ', 'hlA', 'hlB', 'hlZ', 'hrA', 'hrB', 'hrZ',
-  'tailX', 'tailY', 'tailCurl', 'tailLift', 'rootX'];
+  'tailX', 'tailY', 'tailCurl', 'tailLift', 'rootX', 'ear'];
 
 // ---------- geometry helpers ----------
 const tmpC = new THREE.Color();
@@ -181,8 +197,8 @@ function makeRig(type, mat) {
     legs[name] = { up, lo, side };
   }
   root.scale.setScalar(d.k);
-  const rig = { root, flipG, body, chest, neck, head, legs, tail: [], prop: new THREE.Group() };
-  (type === 'giantPanda' ? buildGiant : buildRed)(rig, d, mesh);
+  const rig = { root, flipG, body, chest, neck, head, legs, tail: [], ears: [], prop: new THREE.Group() };
+  ({ giantPanda: buildGiant, redPanda: buildRed, capybara: buildCapy, capybaraPup: buildCapy })[type](rig, d, mesh);
   rig.prop.visible = false;
   return rig;
 }
@@ -329,6 +345,63 @@ function buildRed(rig, d, mesh) {
   rig.legs.fr.lo.add(rig.prop);
 }
 
+// Capybara, softly faceted like the pandas: a barrel body with a level back, a high rounded rump and
+// no tail; short legs with dark, partly webbed feet; a big blunt head, deep and narrow, with the
+// eyes, small round ears and nostrils set high so they stay out of the water when it swims. The
+// coat is a shaggy reddish brown, darker along the back and yellowish-brown underneath, and adults
+// have the dark, bare scent gland (the morrillo) on top of the snout.
+function buildCapy(rig, d, mesh) {
+  const COAT = d.pup ? '#97683f' : '#8b5d3b', BACK = d.pup ? '#80553a' : '#74492d', BELLY = '#a98159';
+  const SHIN = '#6b4630', SKIN = '#3b2b22', EYE = '#140e0c';
+  const z0 = d.spineZ;
+  const lofted = (rings, sides, fn, seed) => paint(loft(rings, sides), byFacet(rings, sides, fn), seed, 0.09);
+  const coat = (x, y) => (y < -0.13 ? BELLY : y > 0.17 ? BACK : COAT);
+  const BODY = smoothRings([[-0.3, 0.07, 0.08, 0.04], [-0.26, 0.16, 0.18, 0.03], [-0.16, 0.215, 0.235, 0.02], [0.0, 0.235, 0.245, 0.005], [0.16, 0.235, 0.24, -0.005], [0.3, 0.23, 0.235, -0.01]], 2);
+  const CHEST = smoothRings([[0.22 - z0, 0.232, 0.238, -0.01], [0.4 - z0, 0.22, 0.228, -0.015], [0.54 - z0, 0.19, 0.2, -0.01], [0.62 - z0, 0.13, 0.15, 0.0], [0.66 - z0, 0.06, 0.08, 0.01]], 2);
+  const NECK = smoothRings([[-0.1, 0.16, 0.17, -0.01], [0.03, 0.15, 0.16, 0.0], [0.09, 0.12, 0.14, 0.01]], 2);
+  rig.body.add(mesh([lofted(BODY, 14, coat, 1)]));
+  rig.chest.add(mesh([lofted(CHEST, 14, coat, 2)]));
+  rig.neck.add(mesh([lofted(NECK, 12, (x, y) => (y < -0.08 ? BELLY : y > 0.08 ? BACK : COAT), 3)]));
+  // head: deep, narrow and blunt, the snout ending almost square
+  const HEAD = smoothRings([[-0.075, 0.06, 0.07, 0.02], [-0.035, 0.095, 0.115, 0.015], [0.05, 0.098, 0.12, 0.0], [0.15, 0.092, 0.118, -0.015], [0.24, 0.086, 0.11, -0.03], [0.29, 0.08, 0.098, -0.035], [0.315, 0.055, 0.065, -0.038]], 2);
+  const MUZ = '#6a4630';
+  const two = (fn) => [fn(1), fn(-1)];
+  const octa = (rx, ry, rz) => new THREE.OctahedronGeometry(1, 0).scale(rx, ry, rz);
+  const parts = [
+    lofted(HEAD, 12, (x, y, z) => (z > 0.28 ? MUZ : y > 0.06 ? BACK : COAT), 4),
+    ...two((s) => paint(at(octa(0.009, 0.005, 0.005), s * 0.021, 0.004, 0.318), SKIN, 5, 0)),  // nostrils, high on the snout
+    ...two((s) => paint(at(octa(0.016, 0.015, 0.014), s * 0.083, 0.058, 0.07), EYE, 6, 0)),   // eyes, high on the head
+    ...two((s) => paint(at(octa(0.0045, 0.0045, 0.004), s * 0.093, 0.064, 0.079), '#f3ede2', 7, 0)), // glints
+  ];
+  if (!d.pup) parts.push(paint(at(ell(0.028, 0.009, 0.048, 1), 0, 0.09, 0.19), '#3e2a1e', 8, 0.04)); // morrillo
+  rig.head.add(mesh(parts));
+  // small round ears on their own pivots, so they can flick
+  for (const s of [1, -1]) {
+    const g = new THREE.Group();
+    g.position.set(s * 0.062, 0.1, -0.035);
+    g.add(mesh([paint(ell(0.014, 0.03, 0.026, 1).translate(0, 0.022, 0), '#5a3b27', 9, 0.05)]));
+    rig.head.add(g);
+    rig.ears.push({ g, side: s });
+  }
+  rig.head.scale.setScalar(d.pup ? 1.35 : 1.1); // a big head (and pups are all head)
+  for (const k of ['fl', 'fr', 'hl', 'hr']) {
+    const L = rig.legs[k], front = k[0] === 'f';
+    const up = front ? d.fUp : d.hUp, lo = front ? d.fLo : d.hLo;
+    L.up.add(mesh([paint(new THREE.CylinderGeometry(front ? 0.075 : 0.095, front ? 0.055 : 0.062, up + 0.05, 10, 1, true).translate(0, -up / 2 + 0.025, 0), COAT, 10, 0.08)]));
+    L.lo.add(mesh([
+      paint(new THREE.CylinderGeometry(0.05, 0.042, lo, 10, 1, true).translate(0, -lo / 2, 0), SHIN, 11, 0.06),
+      paint(at(ell(0.052, 0.026, 0.068, 1), 0, -lo, 0.024), SKIN, 12, 0.05),        // broad, webbed foot
+    ]));
+  }
+  // A yuzu balanced on the head, as in the famous photos from Japanese zoos.
+  rig.prop.add(mesh([
+    paint(ell(0.042, 0.039, 0.042, 1), '#e8b230', 13, 0.08),
+    paint(new THREE.ConeGeometry(0.012, 0.035, 3).rotateZ(1.2).translate(0.012, 0.045, 0), '#5f8f3e', 14, 0),
+  ]));
+  rig.prop.position.set(0, 0.158, 0.05);
+  rig.head.add(rig.prop);
+}
+
 function applyPose(a) {
   const { rig } = a, P = a.P;
   rig.root.position.set(a.x, a.y, a.z);
@@ -347,6 +420,8 @@ function applyPose(a) {
     L.up.rotation.set(P[k + 'A'], 0, P[k + 'Z'] * L.side);
     L.lo.rotation.x = P[k + 'B'];
   }
+  // ears: P.ear turns them out and back (a flick); a.flick is added unsmoothed, for quick twitches
+  for (const e of rig.ears) e.g.rotation.set(-0.15 - (P.ear + (a.flick || 0)) * 0.6, 0, -e.side * (0.3 + P.ear + (a.flick || 0)));
   rig.tail.forEach((seg, i) => {
     seg.rotation.x = i === 0 ? P.tailX : P.tailLift;
     seg.rotation.y = (i === 0 ? P.tailY : 0) + P.tailCurl;
@@ -518,6 +593,40 @@ const POSE = {
     // climbing up the tail hangs below; head first down it arcs away from the trunk and droops
     if (down) { T.tailX = 0.6; T.tailLift = 0.26; T.tailY = 0.1 * s(0); } else { T.tailX = 0.1; T.tailY = 0.1 * s(0); T.tailLift = -0.02; }
   },
+  graze(a, t) { // a capybara grazing: head right down to the ground, jaw working, the odd ear twitch
+    POSE.stand(a, t);
+    const T = a.T;
+    T.pitch = 0.08;
+    T.neckX = 1.05 + Math.sin(t * 0.4) * 0.05; T.headX = 0.42 + Math.sin(t * 8) * 0.04;
+    T.neckY = Math.sin(t * 0.33) * 0.22;
+    T.ear = Math.pow(Math.max(0, Math.sin(t * 0.7 + 1)), 12) * 0.5;
+    leg(T, 'fl', -0.1, 0.05); leg(T, 'fr', -0.02, 0.05); leg(T, 'hl', 0.06, 0); leg(T, 'hr', 0.1, 0);
+  },
+  loaf(a, t) { // a capybara lying down: legs folded under, chin out and low
+    POSE.lie(a, t);
+    const T = a.T;
+    leg(T, 'fl', -1.45, 2.6, 0.12); leg(T, 'fr', -1.45, 2.6, 0.12);
+    leg(T, 'hl', 1.45, -2.6, 0.15); leg(T, 'hr', 1.45, -2.6, 0.15);
+    T.neckX = 0.3; T.headX = 0.12; T.neckY = 0.06;
+    T.ear = Math.pow(Math.max(0, Math.sin(t * 0.45)), 20) * 0.5;
+  },
+  swim(a, ph) { // paddling: body under water and level, head held up so eyes, ears and nostrils stay out
+    const T = base(a);
+    T.pitch = -0.08;
+    for (const [k, o] of [['hl', 0], ['fr', 0.1], ['hr', 0.5], ['fl', 0.6]]) {
+      T[k + 'A'] = 0.2 - 0.55 * Math.sin(TAU * (ph + o));
+      T[k + 'B'] = 0.45 + 0.4 * Math.max(0, Math.cos(TAU * (ph + o)));
+    }
+    T.neckX = -0.45; T.headX = 0.26; T.neckY = Math.sin(TAU * ph * 0.5) * 0.06;
+  },
+  soak(a, t) { // floating still, legs hanging, slowly bobbing
+    POSE.swim(a, t * 0.05);
+    const T = a.T;
+    for (const k of ['fl', 'fr', 'hl', 'hr']) { T[k + 'A'] = 0.15 + Math.sin(t * 0.6 + k.length) * 0.06; T[k + 'B'] = 0.5; }
+    T.hipY += Math.sin(t * 0.9) * 0.008;
+    T.neckY = Math.sin(t * 0.25) * 0.3;
+    T.ear = Math.pow(Math.max(0, Math.sin(t * 0.5)), 16) * 0.5;
+  },
   tuck(a) { // curled into a ball for a somersault
     const T = base(a), d = a.d;
     T.hipY = d.ballHip;
@@ -556,6 +665,11 @@ export class Animals {
     this.ring.renderOrder = 3;
     this.ring.raycast = () => {};
     scene.add(this.ring);
+    this.yuzuGeo = mergeGeometries([ // floating in the winter bath
+      paint(ell(0.04, 0.036, 0.04, 1), '#e8b230', 60, 0.1),
+      paint(new THREE.ConeGeometry(0.008, 0.012, 3).translate(0, 0.04, 0), '#5f6a2e', 61, 0),
+    ]);
+    this.onRipple = null;
   }
 
   /** Match the animals to state: add new ones, drop removed ones, move ones that were put somewhere. */
@@ -638,7 +752,8 @@ export class Animals {
     return min;
   }
 
-  label(a, text) {
+  label(a, text, calm = false) {
+    if (a.calm > 0 && !calm) { a.calmPrev = text; return; } // shown once the reaction to a tap is over
     if (a.activity === text) return;
     a.activity = text;
     this.onActivity?.(a);
@@ -660,10 +775,16 @@ export class Animals {
   }
 
   // ---------- interaction ----------
-  /** Tapped in View mode: a red panda rears up on its hind legs, a giant panda rolls over. */
+  /** Tapped in View mode: a red panda rears up on its hind legs, a giant panda rolls over, and a capybara barely reacts. */
   poke(id) {
     const a = this.agents.get(id);
     if (!a || a.held || a.busy === 'react') return;
+    if (a.type === 'capybara' || a.type === 'capybaraPup') { // famously calm: an ear flick, a glance, and on with its day
+      if (!(a.calm > 0)) a.calmPrev = a.activity;
+      a.calm = 2.4;
+      this.label(a, a.lying || a.swim ? 'Barely looks up' : Math.random() < 0.5 ? 'Flicks its ears, unbothered' : 'Glances round, unbothered', true);
+      return;
+    }
     if (a.type === 'redPanda' && a.inTree) { a.alert = 3; return; }
     this.interrupt(a, a.type === 'redPanda' ? this.rearUp(a) : this.somersault(a, true));
   }
@@ -711,13 +832,21 @@ export class Animals {
         a.alert -= dt;
         a.T.neckX -= 0.4; a.T.neckY = Math.sin(a.clock * 2.2) * 0.6;
       }
+      a.flick = 0;
+      if (a.calm > 0) { // a tapped capybara: ears flick, head comes up and round a little, then settles
+        a.calm -= dt;
+        const e = Math.sin(Math.PI * clamp(1 - a.calm / 2.4, 0, 1));
+        a.flick = Math.max(0, Math.sin(a.clock * 21)) * 0.6 * Math.min(1, e * 2);
+        a.T.neckX -= 0.25 * e; a.T.neckY += 0.4 * e;
+        if (a.calm <= 0) { this.label(a, a.calmPrev ?? a.activity, true); a.calmPrev = null; }
+      }
       const k = 1 - Math.exp(-a.rate * dt);
       for (const key of KEYS) a.P[key] += (a.T[key] - a.P[key]) * k;
       a.rig.prop.visible = !!a.prop;
       if (a.prop) a.rig.prop.scale.set(1, a.propK ?? 1, 1);
       applyPose(a);
       // Nothing goes through the ground: lift at once when a pose would dip below it, settle back gently.
-      if (!a.inTree && !a.held) {
+      if (!a.inTree && !a.held && !a.swim) {
         const need = Math.max(0, -this.lowest(a));
         a.lift = need > a.lift ? need : a.lift + (need - a.lift) * Math.min(1, dt * 4);
         if (a.lift > 1e-4) a.rig.root.position.y += a.lift;
@@ -729,6 +858,7 @@ export class Animals {
       a.blob.rotation.y = a.heading;
       a.blob.scale.set(wid, 1, len);
       a.blob.material.opacity = clamp(1 - a.y / 1.4, 0.15, 1);
+      a.blob.visible = !a.swim;
     }
     const sel = this.agents.get(this.selectedId);
     if (sel) {
@@ -823,7 +953,7 @@ export class Animals {
       push(ox, oz, Math.hypot(ox, oz), pondRadiusAt(p, Math.atan2(oz, ox)) + R * 0.6 + 0.4);
     }
     for (const b of this.agents.values()) {
-      if (b === a || b.inTree) continue;
+      if (b === a || b.inTree || b.id === ignore) continue;
       const ox = a.x - b.x, oz = a.z - b.z;
       push(ox, oz, Math.hypot(ox, oz), R + b.d.radius + 0.1);
     }
@@ -915,7 +1045,16 @@ export class Animals {
 
   // ---------- deciding what to do next ----------
   decide(a) {
+    if (a.type === 'capybaraPup') return this.decidePup(a);
+    if (a.type === 'capybara') return this.decideCapy(a);
     return a.type === 'redPanda' ? this.decideRed(a) : this.decideGiant(a);
+  }
+
+  /** Pick a key of `w` with probability proportional to its weight. */
+  weighted(w) {
+    let r = Math.random() * Object.values(w).reduce((p, q) => p + q, 0);
+    for (const [k, v] of Object.entries(w)) if ((r -= v) < 0) return k;
+    return Object.keys(w)[0];
   }
 
   decideGiant(a) {
@@ -945,6 +1084,9 @@ export class Animals {
       if (r < 0.85) return this.wander(a);
       return this.lookAbout(a, Math.random() < 0.5);
     }
+    // like the birds that perch on real capybaras, a red panda will nap on a resting one's back
+    const capy = this.restingCapy(a);
+    if (capy && Math.random() < 0.5) return this.ride(a, capy);
     const maple = this.freeMaple(a);
     if (maple && Math.random() < 0.8) return this.perch(a, maple);
     return this.rest(a);
@@ -975,9 +1117,9 @@ export class Animals {
   *wander(a) {
     const legs = 1 + Math.floor(Math.random() * 2);
     for (let i = 0; i < legs; i++) {
-      const far = a.type === 'giantPanda' ? [1, 3.5] : [0.8, 3];
+      const far = a.type === 'redPanda' ? [0.8, 3] : [1, 3.5];
       const [tx, tz] = this.freeSpot(a.type, a.x, a.z, far[0], far[1]);
-      this.label(a, a.type === 'giantPanda' ? 'Ambling about' : 'Exploring the garden');
+      this.label(a, { giantPanda: 'Ambling about', redPanda: 'Exploring the garden', capybara: 'Wandering' }[a.type] || 'Pottering about');
       const fast = a.type === 'redPanda' && Math.random() < 0.3;
       yield* this.walkTo(a, tx, tz, { speed: a.d.speed * (fast ? 1.8 : 1) });
       this.label(a, 'Sniffing around');
@@ -1166,6 +1308,469 @@ export class Animals {
     a.rate = 5;
     this.label(a, 'Looking around');
     yield* this.hold(a, rand(1.5, 3), POSE.look, false);
+  }
+
+  // ---------- capybaras ----------
+  decideCapy(a) {
+    a.mode = null;
+    const h = this.hour(), night = this.env.night || 0, warm = this.warmth(), winter = this.s.season === 'winter';
+    const pond = this.nearestPond(a);
+    // rest by the water in the morning, cool off in it through the hottest hours, graze in the late
+    // afternoon and evening with short bouts at night; in winter, a long soak in a yuzu bath
+    const w = {
+      swim: !pond ? 0 : winter ? 0.32 * (1 - night * 0.6) : clamp((warm - 0.35) * 1.5, 0, 0.8) * (0.25 + 0.75 * around(h, 13.5, 2.5)),
+      graze: 0.15 + 0.7 * Math.max(around(h, 18, 2), 0.6 * around(h, 22, 1.5)) + night * 0.08,
+      rest: 0.25 + 0.45 * around(h, 8.5, 2) + 0.35 * around(h, 2.5, 2.5),
+      wander: 0.1,
+      look: 0.06,
+    };
+    const pick = this.weighted(w);
+    if (pick === 'swim') return this.swim(a, pond);
+    if (pick === 'graze') return this.graze(a);
+    if (pick === 'rest') return this.capyRest(a);
+    if (pick === 'look') return this.lookAbout(a, Math.random() < 0.6);
+    return this.wander(a);
+  }
+
+  /** Pups keep to their mother: they follow her, graze beside her, swim with her and huddle against her to sleep. */
+  decidePup(a) {
+    const mum = this.mumOf(a);
+    if (!mum) return this.decideCapy(a);
+    a.mode = null;
+    if (mum.mode === 'swim' && mum.pond) return this.swim(a, mum.pond, mum);
+    if (mum.mode === 'rest') return this.huddle(a, mum);
+    if (mum.mode === 'graze' && Math.hypot(mum.x - a.x, mum.z - a.z) < 1.4) return this.graze(a, mum);
+    return this.follow(a, mum);
+  }
+
+  mumOf(a) {
+    const adults = [...this.agents.values()].filter((b) => b.type === 'capybara' && !b.held);
+    if (!adults.length) return null;
+    const kept = adults.find((b) => b.id === a.mumId);
+    if (kept) return kept;
+    adults.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z));
+    a.mumId = adults[0].id;
+    return adults[0];
+  }
+
+  /** Where a pup goes relative to its mother: behind her flank, each pup on its own side. */
+  pupSpot(a, mum, beside = false) {
+    const pups = [...this.agents.values()].filter((b) => b.type === 'capybaraPup' && b.mumId === mum.id);
+    const i = Math.max(0, pups.indexOf(a)), side = i % 2 ? -1 : 1, row = Math.floor(i / 2);
+    const fx = Math.sin(mum.heading), fz = Math.cos(mum.heading), rx = fz, rz = -fx;
+    const out = (mum.d.radius + a.d.radius) * (beside ? 0.72 : 0.85), back = beside ? 0.05 - row * 0.3 : -(mum.d.radius * 0.9 + row * 0.35);
+    return [mum.x + rx * side * out + fx * back, mum.z + rz * side * out + fz * back];
+  }
+
+  nearestPond(a) {
+    const list = this.s.water.ponds.filter((p) => p.r >= a.d.minPond);
+    if (!list.length) return null;
+    list.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z));
+    return list[0];
+  }
+
+  /** Is the pond still there, the same shape and in the same place? */
+  samePond(p) {
+    const c = this.s.water.ponds.find((q) => q.id === p.id);
+    return !!c && ['x', 'z', 'r', 'shape', 'stretch', 'rot'].every((k) => c[k] === p[k]);
+  }
+
+  /** A clear spot on the bank of pond `p`, as near as possible to angle `ang` (from the pond's centre). */
+  bankSpot(a, p, ang) {
+    for (let i = 0; i < 16; i++) {
+      const g = ang + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.3;
+      const d = pondRadiusAt(p, g) + a.d.radius * 0.6 + 0.1, x = p.x + Math.cos(g) * d, z = p.z + Math.sin(g) * d;
+      if (this.clear(x, z, a.d.radius * 0.8)) return { x, z, ang: g };
+    }
+    return null;
+  }
+
+  ripple(a, strength) {
+    const n = a.d.nose * a.d.k * 0.8;
+    this.onRipple?.(a.x + Math.sin(a.heading) * n, a.z + Math.cos(a.heading) * n, strength);
+  }
+
+  /** Keep a swimming capybara's whole body (nose to rump) inside the pond, clear of the sloping sides. */
+  keepInPond(a, p) {
+    const fx = Math.sin(a.heading), fz = Math.cos(a.heading), k = a.d.k;
+    for (const [off, lim] of [[a.d.nose * k, 0.9], [-0.3 * k, 0.8], [0.3 * k, 0.72]]) {
+      const dx = a.x + fx * off - p.x, dz = a.z + fz * off - p.z, d = Math.hypot(dx, dz);
+      const R = pondRadiusAt(p, Math.atan2(dz, dx)) * lim;
+      if (d > R && d > 1e-6) { a.x -= (dx / d) * (d - R); a.z -= (dz / d) * (d - R); }
+    }
+    for (const b of this.agents.values()) { // and apart from other swimmers
+      if (b === a || !b.swim) continue;
+      const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz), m = (a.d.radius + b.d.radius) * 0.8;
+      if (d < m && d > 1e-6) { a.x += (dx / d) * (m - d) * 0.5; a.z += (dz / d) * (m - d) * 0.5; }
+    }
+  }
+
+  /** Paddle toward a point in the pond (or, for a pup, stay by its swimming mother). */
+  *paddle(a, p, target, mum = null) {
+    let ph = a.phase || 0;
+    a.rate = 6;
+    for (let t = 0; t < (mum ? 6 : 25);) {
+      const dt = yield;
+      t += dt;
+      if (!this.samePond(p)) return;
+      const [tx, tz] = mum ? this.pupSpot(a, mum, true) : target;
+      const dx = tx - a.x, dz = tz - a.z, dist = Math.hypot(dx, dz);
+      if (dist < 0.08) { if (!mum) break; POSE.soak(a, t); continue; }
+      const diff = wrap(Math.atan2(dx, dz) - a.heading), turn = a.d.turn * 0.6 * dt;
+      a.heading = wrap(a.heading + clamp(diff, -turn, turn));
+      const v = a.d.speed * 0.6 * Math.max(0.2, Math.cos(diff)) * Math.min(1, dist / 0.3);
+      a.x += Math.sin(a.heading) * v * dt;
+      a.z += Math.cos(a.heading) * v * dt;
+      this.keepInPond(a, p);
+      ph += (v * dt) / (a.d.stride * 0.8) + dt * 0.25;
+      POSE.swim(a, ph);
+      if ((a.rippleT = (a.rippleT || 0) - dt) <= 0) { a.rippleT = 0.8; this.ripple(a, v > 0.05 ? 0.2 : 0.08); }
+    }
+    a.phase = ph;
+  }
+
+  /** Turn on the spot in the water. */
+  *swimTurn(a, heading) {
+    let ph = a.phase || 0;
+    for (let t = 0; t < 4;) {
+      const dt = yield;
+      t += dt;
+      const diff = wrap(heading - a.heading);
+      if (Math.abs(diff) < 0.06) break;
+      a.heading = wrap(a.heading + clamp(diff, -a.d.turn * 0.6 * dt, a.d.turn * 0.6 * dt));
+      ph += dt * 0.5;
+      POSE.swim(a, ph);
+    }
+    a.phase = ph;
+  }
+
+  *swim(a, p, mum = null) {
+    if (!p) return;
+    p = { ...p };
+    a.mode = 'swim';
+    a.pond = p;
+    const inside = (g, f) => { const R = pondRadiusAt(p, g) * f; return [p.x + Math.cos(g) * R, p.z + Math.sin(g) * R]; };
+    try {
+      // 1. down to the bank, facing the water
+      const bank = this.bankSpot(a, p, Math.atan2(a.z - p.z, a.x - p.x));
+      if (!bank) return;
+      this.label(a, mum ? 'Following its mother to the water' : 'Heading for the pond');
+      yield* this.walkTo(a, bank.x, bank.z, { reach: 0.12, maxT: 30 });
+      if (!this.samePond(p) || Math.hypot(a.x - bank.x, a.z - bank.z) > 0.5 || (mum && mum.mode !== 'swim')) return;
+      yield* this.turnTo(a, Math.atan2(p.x - a.x, p.z - a.z));
+      // 2. wade in until only the eyes, ears and nostrils show
+      this.label(a, 'Wading in');
+      a.swim = true;
+      const [ix, iz] = inside(bank.ang, 0.45);
+      yield* this.wade(a, p, ix, iz);
+      this.ripple(a, 0.5);
+      // 3. a few slow laps (a pup stays by its mother until she gets out), then float
+      if (mum) {
+        this.label(a, 'Swimming beside its mother');
+        while (mum.mode === 'swim' && this.agents.get(mum.id) === mum) {
+          yield* this.paddle(a, p, null, mum);
+          if (!this.samePond(p)) return;
+        }
+      } else {
+        this.label(a, 'Swimming');
+        const laps = 2 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < laps; i++) {
+          yield* this.paddle(a, p, inside(rand(0, TAU), rand(0, 0.4)));
+          if (!this.samePond(p)) return;
+        }
+        const winter = this.s.season === 'winter', dur = rand(30, 70) * (winter ? 1.5 : 1);
+        if (winter) this.yuzuBath(a, p);
+        a.prop = Math.random() < (winter ? 0.4 : 0.08);
+        this.label(a, winter ? 'Soaking in a yuzu bath, a winter custom at Japanese zoos' : this.warmth() > 0.7 ? 'Cooling off in the pond' : 'Floating in the pond');
+        a.rate = 3;
+        for (let t = 0; t < dur;) {
+          const dt = yield;
+          t += dt;
+          if (!this.samePond(p)) return;
+          POSE.soak(a, t);
+          this.keepInPond(a, p);
+          if (a.floaters) this.driftYuzu(a, p, t);
+          if ((a.rippleT = (a.rippleT || 0) - dt) <= 0) { a.rippleT = rand(3, 6); this.ripple(a, 0.06); }
+        }
+        a.prop = false;
+      }
+      // 4. out onto the nearest clear bit of bank
+      const out = this.bankSpot(a, p, Math.atan2(a.z - p.z, a.x - p.x));
+      if (!out) return;
+      this.label(a, 'Climbing out');
+      yield* this.paddle(a, p, inside(out.ang, 0.25));
+      yield* this.swimTurn(a, Math.atan2(Math.cos(out.ang), Math.sin(out.ang)));
+      this.clearYuzu(a);
+      yield* this.wade(a, p, out.x, out.z);
+      a.swim = false;
+      this.ripple(a, 0.3);
+      a.rate = 3;
+      yield* this.hold(a, 1.2, POSE.stand);
+    } finally {
+      this.clearYuzu(a);
+      a.prop = false;
+      a.mode = null;
+      a.pond = null;
+      a.rate = 5;
+      if (a.swim) { // interrupted in the water (or the pond went away)
+        a.swim = false;
+        if (!a.held) { a.y = 0; [a.x, a.z] = this.settle(a.x, a.z, a.d.radius); }
+      }
+    }
+  }
+
+  /** Walk into the pond or out onto the bank: the body only goes down once it is over the water. */
+  *wade(a, p, tx, tz) {
+    const x0 = a.x, z0 = a.z, dur = 2.6, full = 0.5 * a.d.k + 0.05, k = a.d.k;
+    const inside = (x, z) => { const dx = x - p.x, dz = z - p.z; return pondRadiusAt(p, Math.atan2(dz, dx)) - Math.hypot(dx, dz); };
+    let ph = a.phase || 0;
+    a.rate = 6;
+    for (let t = 0; t < dur;) {
+      const dt = yield;
+      t += dt;
+      const e = ease(Math.min(1, t / dur));
+      a.x = x0 + (tx - x0) * e; a.z = z0 + (tz - z0) * e;
+      // as deep as the shallower of hips and chest allow
+      const fx = Math.sin(a.heading), fz = Math.cos(a.heading);
+      const inn = Math.min(inside(a.x, a.z), inside(a.x + fx * 0.4 * k, a.z + fz * 0.4 * k));
+      const d = clamp(inn / full, 0, 1), depth = d * d * (3 - 2 * d);
+      a.y = a.d.swimY * depth;
+      ph += dt * 0.45;
+      depth > 0.4 ? POSE.swim(a, ph) : POSE.walk(a, ph);
+    }
+    a.x = tx; a.z = tz;
+    a.phase = ph;
+  }
+
+  yuzuBath(a, p) {
+    const g = new THREE.Group();
+    for (let i = 0; i < 9; i++) {
+      const m = new THREE.Mesh(this.yuzuGeo, this.fur);
+      m.raycast = () => {};
+      m.userData = { ang: rand(0, TAU), r: rand(0.25, 0.8), ph: rand(0, TAU), spin: rand(-0.08, 0.08) };
+      m.rotation.set(rand(-0.4, 0.4), rand(0, TAU), 0);
+      g.add(m);
+    }
+    g.userData = { x: a.x, z: a.z };
+    this.group.add(g);
+    a.floaters = g;
+    this.driftYuzu(a, p, 0);
+  }
+
+  /** The yuzu bob and drift slowly round the bathing capybara, staying in the pond. */
+  driftYuzu(a, p, t) {
+    const c = a.floaters.userData;
+    c.x += (a.x - c.x) * 0.01; c.z += (a.z - c.z) * 0.01;
+    for (const m of a.floaters.children) {
+      const u = m.userData, g = u.ang + t * u.spin;
+      let x = c.x + Math.cos(g) * u.r, z = c.z + Math.sin(g) * u.r;
+      const dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz), R = pondRadiusAt(p, Math.atan2(dz, dx)) * 0.9;
+      if (d > R) { x = p.x + (dx / d) * R; z = p.z + (dz / d) * R; }
+      m.position.set(x, WATER_Y + 0.012 + Math.sin(t * 1.3 + u.ph) * 0.006, z);
+    }
+  }
+
+  clearYuzu(a) {
+    if (!a.floaters) return;
+    a.floaters.removeFromParent();
+    a.floaters = null;
+  }
+
+  *graze(a, mum = null) {
+    a.mode = 'graze';
+    try {
+      // the moss mounds are the nearest thing to a lawn; otherwise any open patch will do
+      const moss = mum ? [] : this.s.objects.filter((o) => o.type === 'moss');
+      let m = null, spot = null;
+      if (moss.length && Math.random() < 0.8) {
+        moss.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z));
+        m = { ...(Math.random() < 0.7 ? moss[0] : moss[Math.floor(Math.random() * moss.length)]) };
+        spot = this.mossSpot(a, m, Math.atan2(a.z - m.z, a.x - m.x));
+        if (!spot) m = null;
+      }
+      if (!spot) spot = mum ? this.pupSpot(a, mum) : this.freeSpot(a.type, a.x, a.z, 0.4, 2.5);
+      this.label(a, m ? 'Heading for the moss' : mum ? 'Trotting after its mother' : 'Looking for something to graze');
+      yield* this.walkTo(a, spot[0], spot[1], { ignore: m ? m.id : mum?.id, reach: 0.1, maxT: 25 });
+      if (m && !this.stillThere(m)) return;
+      if (m) yield* this.turnTo(a, Math.atan2(m.x - a.x, m.z - a.z));
+      this.label(a, m ? 'Grazing on the moss' : mum ? 'Grazing beside its mother' : 'Grazing');
+      const dur = mum ? rand(8, 16) : rand(20, 45);
+      let ang = m ? Math.atan2(a.z - m.z, a.x - m.x) : 0;
+      for (let t = 0; t < dur;) {
+        a.rate = 4;
+        const bout = rand(4, 8);
+        for (let u = 0; u < bout && t < dur;) {
+          const dt = yield;
+          u += dt; t += dt;
+          POSE.graze(a, t);
+          if (m && !this.stillThere(m)) return;
+          if (mum && mum.mode !== 'graze') return;
+        }
+        // shuffle on a little: round the edge of the moss, or a step forward
+        if (m) {
+          ang += (Math.random() < 0.5 ? -1 : 1) * rand(0.25, 0.45);
+          const next = this.mossSpot(a, m, ang, 1);
+          if (!next) continue;
+          yield* this.walkTo(a, next[0], next[1], { ignore: m.id, reach: 0.08, maxT: 5, speed: a.d.speed * 0.5 });
+          yield* this.turnTo(a, Math.atan2(m.x - a.x, m.z - a.z));
+        } else {
+          const [nx, nz] = mum ? this.pupSpot(a, mum) : [a.x + Math.sin(a.heading) * 0.25, a.z + Math.cos(a.heading) * 0.25];
+          if (this.clear(nx, nz, a.d.radius)) yield* this.walkTo(a, nx, nz, { reach: 0.06, maxT: 4, speed: a.d.speed * 0.5, ignore: mum?.id });
+        }
+      }
+    } finally { a.mode = null; a.rate = 5; }
+  }
+
+  /** A clear spot at the edge of a moss mound, facing it, near angle `ang`. */
+  mossSpot(a, m, ang, tries = 12) {
+    const R = footprint(m) * 0.9 + a.d.radius * 0.62 + 0.04;
+    for (let i = 0; i < tries; i++) {
+      const g = ang + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.4;
+      const x = m.x + Math.cos(g) * R, z = m.z + Math.sin(g) * R;
+      if (this.clear(x, z, a.d.radius * 0.8, m.id)) return [x, z];
+    }
+    return null;
+  }
+
+  *capyRest(a) {
+    a.mode = 'rest';
+    const h = this.hour(), night = (this.env.night || 0) > 0.5;
+    // family members rest close together
+    const mates = [...this.agents.values()].filter((b) => b !== a && b.type === 'capybara' && b.mode === 'rest' && b.lying && !b.held && !b.swim && Math.hypot(b.x - a.x, b.z - a.z) < 4);
+    if (mates.length && Math.random() < 0.75) return yield* this.huddle(a, mates[0]);
+    try {
+      // in the morning, by the water's edge
+      const pond = this.nearestPond(a);
+      if (pond && h > 5 && h < 11.5 && Math.random() < 0.7) {
+        const bank = this.bankSpot(a, pond, Math.atan2(a.z - pond.z, a.x - pond.x) + rand(-0.6, 0.6));
+        if (bank) {
+          this.label(a, 'Heading for the water\u2019s edge');
+          yield* this.walkTo(a, bank.x, bank.z, { reach: 0.15, maxT: 25 });
+        }
+      }
+      const dur = rand(40, 90) * (night ? 1.5 : 1);
+      a.restUntil = a.clock + dur;
+      a.prop = Math.random() < 0.2;
+      this.label(a, a.prop ? 'Resting with a yuzu balanced on its head' : night || h < 5 ? 'Asleep' : 'Resting');
+      a.rate = 2.5;
+      // a red panda napping on its back gets a little longer
+      for (let t = 0; t < dur || (a.rider != null && t < dur + 40); t += yield) {
+        a.lying = t > 1.5;
+        POSE.loaf(a, t);
+      }
+      a.lying = false;
+      a.prop = false;
+      a.rate = 2;
+      yield* this.hold(a, 1.5, POSE.stand);
+    } finally { a.mode = null; a.lying = false; a.prop = false; a.restUntil = 0; a.rate = 5; }
+  }
+
+  /** Lie down pressed against another resting capybara (a pup, against its mother). */
+  *huddle(a, b) {
+    a.mode = 'rest';
+    try {
+      // a pup trails its mother until she has lain down
+      if (!b.lying) yield* this.follow(a, b, () => b.lying || b.mode !== 'rest', 40);
+      if (b.mode !== 'rest') return;
+      let tx, tz;
+      if (a.type === 'capybaraPup') [tx, tz] = this.pupSpot(a, b, true);
+      else {
+        const fx = Math.sin(b.heading), fz = Math.cos(b.heading), side = (a.x - b.x) * fz - (a.z - b.z) * fx > 0 ? 1 : -1;
+        const out = (a.d.radius + b.d.radius) * 0.75, along = rand(-0.2, 0.15);
+        [tx, tz] = [b.x + fz * side * out + fx * along, b.z - fx * side * out + fz * along];
+      }
+      this.label(a, a.type === 'capybaraPup' ? 'Going to snuggle up to its mother' : 'Joining the huddle');
+      yield* this.walkTo(a, tx, tz, { ignore: b.id, reach: 0.08, maxT: 20 });
+      if (b.mode !== 'rest' || Math.hypot(a.x - tx, a.z - tz) > 0.5) return;
+      yield* this.turnTo(a, b.heading + rand(-0.25, 0.25));
+      this.label(a, a.type === 'capybaraPup' ? 'Snuggled up against its mother' : 'Resting in a huddle');
+      a.rate = 2.5;
+      a.restUntil = b.restUntil;
+      for (let t = 0; t < 240 && b.mode === 'rest' && this.agents.get(b.id) === b; t += yield) {
+        a.lying = t > 1.5;
+        POSE.loaf(a, t);
+      }
+      a.lying = false;
+      a.rate = 2;
+      yield* this.hold(a, 1.5 + Math.random(), POSE.stand);
+    } finally { a.mode = null; a.lying = false; a.restUntil = 0; a.rate = 5; }
+  }
+
+  /** A pup trots after its mother, scampering when it falls behind. */
+  *follow(a, mum, stop = null, maxT = 10) {
+    if (!stop) a.mode = 'follow';
+    this.label(a, 'Following its mother');
+    stop = stop || (() => mum.mode === 'rest' || mum.mode === 'swim' || (mum.mode === 'graze' && Math.hypot(mum.x - a.x, mum.z - a.z) < 1.4));
+    let ph = a.phase || 0;
+    for (let t = 0; t < maxT;) {
+      const dt = yield;
+      t += dt;
+      if (mum.held || this.agents.get(mum.id) !== mum || stop()) break;
+      const [tx, tz] = this.pupSpot(a, mum);
+      const far = Math.hypot(tx - a.x, tz - a.z);
+      if (far < 0.12) { a.rate = 5; POSE.sniff(a, t); continue; }
+      a.rate = 10;
+      const { v } = this.steer(a, tx, tz, a.d.speed * (far > 1.2 ? 1.8 : far > 0.4 ? 1.1 : 0.6), dt, mum.id);
+      ph += (v * dt) / a.d.stride + dt * 0.15;
+      a.phase = ph;
+      POSE.walk(a, ph);
+    }
+    if (a.mode === 'follow') a.mode = null;
+    a.rate = 5;
+  }
+
+  /** A resting adult capybara near a red panda, with time to spare and nobody on its back. */
+  restingCapy(a) {
+    const list = [...this.agents.values()].filter((c) => c.type === 'capybara' && c.lying && c.rider == null && !c.held && !c.swim
+      && c.restUntil - c.clock > 25 && Math.hypot(c.x - a.x, c.z - a.z) < 8);
+    list.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z));
+    return list[0] || null;
+  }
+
+  /** The top of a capybara's back, over the middle of the body. */
+  backOf(c) {
+    const k = c.d.k, f = 0.1 * k;
+    return { x: c.x + Math.sin(c.heading) * f, z: c.z + Math.cos(c.heading) * f, y: c.rig.root.position.y + (c.P.hipY + c.d.backTop) * k - 0.012 };
+  }
+
+  *ride(a, c) {
+    c.rider = a.id;
+    const still = () => this.agents.get(c.id) === c && c.lying && !c.held && !c.swim;
+    const side = (a.x - c.x) * Math.cos(c.heading) - (a.z - c.z) * Math.sin(c.heading) > 0 ? 1 : -1;
+    const beside = () => { const off = c.d.radius + a.d.radius * 0.6 + 0.05; return [c.x + Math.cos(c.heading) * side * off, c.z - Math.sin(c.heading) * side * off]; };
+    try {
+      this.label(a, 'Heading for a resting capybara');
+      const [sx, sz] = beside();
+      yield* this.walkTo(a, sx, sz, { ignore: c.id, reach: 0.08, maxT: 25 });
+      if (!still() || Math.hypot(a.x - sx, a.z - sz) > 0.4) return;
+      yield* this.turnTo(a, Math.atan2(c.x - a.x, c.z - a.z));
+      // hop up and settle along its back
+      this.label(a, 'Climbing onto a capybara');
+      a.inTree = true;
+      a.rate = 7;
+      const turn = c.heading + side * 0.2;
+      yield* this.glide(a, 0.8, { ...this.backOf(c), h: turn }, POSE.sit);
+      const cold = this.warmth() < 0.4;
+      this.label(a, cold ? 'Curled up on a capybara\u2019s back' : 'Napping on a capybara\u2019s back');
+      a.rate = 2.5;
+      const dur = rand(30, 70);
+      for (let t = 0; t < dur && still(); t += yield) {
+        Object.assign(a, this.backOf(c));
+        a.heading = turn;
+        cold ? POSE.curl(a, t) : POSE.lie(a, t);
+      }
+      // and down again
+      this.label(a, 'Hopping down');
+      a.rate = 7;
+      const [gx, gz] = this.settle(...beside(), a.d.radius);
+      yield* this.glide(a, 0.6, { x: gx, z: gz, y: 0 }, POSE.stand);
+      a.inTree = false;
+      a.woke = true;
+    } finally {
+      if (c.rider === a.id) c.rider = null;
+      if (a.inTree && !a.held) { a.inTree = false; a.y = 0; a.T.rootX = 0; [a.x, a.z] = this.settle(a.x, a.z, a.d.radius); }
+      a.rate = 5;
+    }
   }
 
   // ---------- red pandas in the maple ----------

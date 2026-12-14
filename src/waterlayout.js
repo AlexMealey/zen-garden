@@ -8,6 +8,9 @@ const TAU = Math.PI * 2;
 // ---------- ponds ----------
 
 /** Distance from the pond centre to its edge in direction `a` (radians, x = cos a, z = sin a). */
+/** Height of a pond's water surface. */
+export const WATER_Y = -0.07;
+
 export function pondRadiusAt(p, a) {
   const r = p.r;
   if (p.shape === 'oval') {

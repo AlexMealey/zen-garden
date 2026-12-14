@@ -426,6 +426,8 @@ export function setupUI(app) {
   const FACTS = {
     redPanda: 'About 60 cm long plus a 40 cm ringed tail. Busiest at dawn and dusk, feeds on bamboo leaves for up to 13 hours a day, rests in trees, and climbs down head first.',
     giantPanda: 'About 1.5 m long and 75 cm at the shoulder. Eats bamboo sitting up for 10–14 hours a day, holding stalks with a “thumb” that is really a wrist bone, and sleeps most of the rest.',
+    capybara: 'The largest rodent: about 1.2 m long, 55 cm at the shoulder and up to 65 kg, with no tail. Eyes, ears and nostrils sit high on the head so it can swim with only those showing. Rests by the water in the morning, cools off in it at midday and grazes in the evening.',
+    capybaraPup: 'Born after about five months, up to eight in a litter, and grazing within a week. Pups stay close to the adults, swim with them and pile up against them to sleep. Each one picks the nearest adult capybara as its mother.',
   };
   const activityEls = new Map(); // animal id -> elements showing what it is doing
   const animalName = (a) => {
@@ -474,10 +476,10 @@ export function setupUI(app) {
     const target = new THREE.Vector3(a.x, a.y + sp.h * 0.5, a.z);
     const dir = app.camera.position.clone().sub(app.controls.target).setY(0).normalize();
     if (dir.lengthSq() < 0.1) dir.set(0, 0, 1);
-    const far = a.type === 'giantPanda' ? 2.6 : 1.5;
+    const far = Math.max(1, sp.h * 3.4);
     app.flyTo(target, target.clone().add(dir.multiplyScalar(far)).add(new THREE.Vector3(0, far * 0.45, 0)));
   }
-  const pokeLabel = (type) => (type === 'redPanda' ? '👋 Startle' : '🙃 Roll over');
+  const pokeLabel = (type) => ({ redPanda: '👋 Startle', giantPanda: '🙃 Roll over' })[type] || '👆 Tap';
 
   /** The selected animal (Objects tab, in Place mode). */
   function animalPanel(id) {
@@ -524,8 +526,9 @@ export function setupUI(app) {
       ));
     }
     kids.push(section('Living with them',
-      note('Tap a red panda and it rears up on its hind legs, its real threat display; tap a giant panda and it rolls over. In Place mode, drag one to carry it, or add more from the Objects tab.'),
+      note('Tap a red panda and it rears up on its hind legs, its real threat display; tap a giant panda and it rolls over; tap a capybara and it barely reacts. In Place mode, drag one to carry it, or add more from the Objects tab.'),
       note('They follow the garden’s clock and season. Red pandas rest in the maple and curl up with their tail over their face when it’s cold; giant pandas go to the bamboo, sit up and eat.'),
+      note('Capybaras swim in the ponds, graze the moss and rest in a huddle with their pups. In winter they soak in a yuzu bath, as capybaras do in Japanese zoos, and a red panda may nap on a resting capybara’s back.'),
     ));
     return kids;
   }
