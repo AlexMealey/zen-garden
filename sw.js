@@ -1,5 +1,5 @@
 // Offline support: precache every app file, serve cache-first, refresh in the background.
-const CACHE = 'zen-garden-v14';
+const CACHE = 'zen-garden-v16';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',

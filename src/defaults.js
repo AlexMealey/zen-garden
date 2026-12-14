@@ -35,10 +35,13 @@ export function defaultState({ withStrokes = true } = {}) {
       o('stone', 0.05, 3.05, 2.4, 1, 3),
       o('stone', -0.1, 2.3, 0.7, 0.85, 4),
     ],
-    // a red panda near the maple and a giant panda near the bamboo
+    // a red panda near the maple, a giant panda near the bamboo and a capybara family by the pond
     animals: [
       { id: id++, type: 'redPanda', x: 2.7, z: -3.3, r: 2.2 },
       { id: id++, type: 'giantPanda', x: -2.5, z: -3.2, r: -1.2 },
+      { id: id++, type: 'capybara', x: 1.0, z: 4.1, r: 1.4 },
+      { id: id++, type: 'capybara', x: 3.6, z: 4.0, r: -1.8 },
+      { id: id++, type: 'capybaraPup', x: 2.2, z: 4.25, r: 1.6 },
     ],
     water: defaultWater(),
     sky: { hour: 16.6, auto: false, speed: 1 },

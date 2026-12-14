@@ -102,6 +102,7 @@ water.camera = camera; // keeps edit handles a constant size on screen
 const koi = new Koi(scene);
 const objects = new Objects(scene);
 const animals = new Animals(scene);
+animals.onRipple = (x, z, strength) => water.addRipple(x, z, strength); // capybaras swimming
 const weather = new Weather(scene);
 const audio = new Ambience();
 

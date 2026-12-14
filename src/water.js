@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mat, rockGeometry, rngFor, range, mulberry32, mergeStatic, disposeTree } from './util.js';
-import { pondRadiusAt, pondOutline, streamPath, pondAt, nearestOnStream } from './waterlayout.js';
+import { pondRadiusAt, pondOutline, streamPath, pondAt, nearestOnStream, WATER_Y } from './waterlayout.js';
 
-const SURF_Y = -0.07;
+const SURF_Y = WATER_Y;
 const MAX_RIPPLES = 14;
 const RIPPLE_LIFE = 3.2;
 
