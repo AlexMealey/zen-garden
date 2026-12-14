@@ -109,6 +109,7 @@ export class Director {
     const ponds = s.water.ponds, paths = this.app.water.paths;
     const pond = pick(ponds.length ? ponds : [null]);
     const fishy = ponds.filter((p) => p.koi > 0);
+    const animals = [...(this.app.animals?.agents.values() || [])].filter((a) => !a.held);
     const path = pick(paths.length ? paths : [null]);
     // point and tangent along a stream path at u in [0, 1]
     const along = (u) => {
@@ -152,6 +153,20 @@ export class Director {
       ['lantern', lanterns.length ? 1 + night * 4 : 0, () => {
         const o = pick(lanterns);
         return { at: orbit(V(o.x, 0, o.z), rand(1.3, 1.7), rand(0.8, 1.2), rand(0, 6.3), rand(0.5, 0.8), 0.6 * (o.s || 1)), dur: len * 0.9 };
+      }],
+      ['animal', animals.length ? 2.5 : 0, () => {
+        // circle an animal, following it (smoothly) as it moves
+        const a = pick(animals), big = a.type === 'giantPanda';
+        const c = V(a.x, a.y, a.z), r = big ? rand(2.2, 2.8) : rand(1.3, 1.7), h = big ? rand(1.0, 1.4) : rand(0.65, 0.95);
+        const a0 = rand(0, 6.3), sweep = rand(0.4, 0.7) * (Math.random() < 0.5 ? -1 : 1);
+        return {
+          at: (k) => {
+            c.x += (a.x - c.x) * 0.03; c.y += (a.y - c.y) * 0.03; c.z += (a.z - c.z) * 0.03;
+            const ang = a0 + sweep * k;
+            return { pos: V(c.x + Math.sin(ang) * r, h + c.y * 0.8, c.z + Math.cos(ang) * r), target: V(c.x, c.y + (big ? 0.45 : 0.2), c.z) };
+          },
+          dur: len * 0.9,
+        };
       }],
       ['detail', features.length ? 1.5 : 0, () => {
         const o = pick(features);

@@ -1,5 +1,5 @@
 import { LEAF_STYLES, SEASON_LEAF, POT_COLORS } from './bonsai.js';
-import { CATALOG } from './layout.js';
+import { CATALOG, SPECIES } from './layout.js';
 import { straightLines, waves, rockRipples } from './patterns.js';
 import { defaultState } from './defaults.js';
 import { encodeShare, shareable, downloadJSON, pickJSONFile, saveNow } from './storage.js';
@@ -8,7 +8,7 @@ import { PRESET_LABELS, gfxFrom, matchPreset } from './gfx.js';
 import { LIMITS, settlePond, streamPath } from './waterlayout.js';
 
 const TABS = [
-  ['tree', 'Tree'], ['gravel', 'Gravel'], ['objects', 'Objects'], ['water', 'Water'], ['sky', 'Sky'], ['settings', '⚙'],
+  ['tree', 'Tree'], ['gravel', 'Gravel'], ['objects', 'Objects'], ['water', 'Water'], ['animals', 'Animals'], ['sky', 'Sky'], ['settings', '⚙'],
 ];
 const TAB_MODE = { tree: 'shape', gravel: 'rake', objects: 'place', water: 'place' };
 const MODE_TAB = { shape: 'tree', rake: 'gravel', place: 'objects' };
@@ -132,7 +132,7 @@ export function setupUI(app) {
 
   function render() {
     const scroll = body.scrollTop;
-    body.replaceChildren(...({ tree: treeTab, gravel: gravelTab, objects: objectsTab, water: waterTab, sky: skyTab, settings: settingsTab })[tab]());
+    body.replaceChildren(...({ tree: treeTab, gravel: gravelTab, objects: objectsTab, water: waterTab, animals: animalsTab, sky: skyTab, settings: settingsTab })[tab]());
     body.scrollTop = scroll;
   }
 
@@ -228,12 +228,20 @@ export function setupUI(app) {
         if (app.mode !== 'place') mode('place');
         render();
       } }, h('span', {}, c.icon), c.label)));
+    const armedLabel = (CATALOG[app.armed] || SPECIES[app.armed])?.label || app.armed;
     const kids = [section('Add to the garden',
-      note(app.armed ? `Tap the ground to place a ${(CATALOG[app.armed]?.label || app.armed).toLowerCase()}. Tap the item again to stop.` : 'Pick an item, then tap the ground. Drag anything (the bonsai, ponds and streams too) to move it.'),
-      grid)];
+      note(app.armed ? `Tap the ground to place a ${String(armedLabel).toLowerCase()}. Tap the item again to stop.` : 'Pick an item, then tap the ground. Drag anything (the bonsai, ponds, streams and animals too) to move it.'),
+      grid,
+      h('div', { class: 'catalog', style: 'margin-top:6px' }, ...Object.entries(SPECIES).map(([k, c]) =>
+        h('button', { class: app.armed === k ? 'on' : '', onclick: () => {
+          app.armed = app.armed === k ? null : k;
+          if (app.mode !== 'place') mode('place');
+          render();
+        } }, h('span', {}, c.icon), c.label))))];
     const id = app.selectedObj;
     const wsel = app.parseSel?.(id);
-    if (wsel) kids.push(waterPanel(wsel));
+    if (wsel?.kind === 'animal') kids.push(animalPanel(wsel.id));
+    else if (wsel) kids.push(waterPanel(wsel));
     const o = id != null && id !== 'tree' ? s.objects.find((x) => x.id === id) : null;
     if (o) {
       kids.push(section('Selected',
@@ -267,6 +275,7 @@ export function setupUI(app) {
   }
   function rotateSelected(da) {
     const wsel = app.parseSel?.(app.selectedObj);
+    if (wsel?.kind === 'animal') return; // animals choose their own way
     const o = wsel ? (wsel.kind === 'pond' ? app.waterItem('pond', wsel.id) : null) : S().objects.find((x) => x.id === app.selectedObj);
     if (!o) return;
     if (wsel) { o.rot = Math.round(((o.rot || 0) + da) * 1000) / 1000; settlePond(S().water, o, S().tree); live('water'); }
@@ -277,6 +286,7 @@ export function setupUI(app) {
   function deleteSelected() {
     const s = S();
     const wsel = app.parseSel?.(app.selectedObj);
+    if (wsel?.kind === 'animal') { removeAnimal(wsel.id); return; }
     if (wsel) {
       const w = s.water;
       if (wsel.kind === 'pond') {
@@ -408,6 +418,115 @@ export function setupUI(app) {
       kids.push(section('Koi', note('Select a pond to set its koi and lilies. In View mode, tap a pond to feed it.'),
         h('div', { class: 'btns' }, btn('🍙 Feed all koi', () => w.ponds.forEach(feedPond), 'primary'))));
     }
+    return kids;
+  }
+
+  // ---------- Animals ----------
+  // What the research says, in numbers (shown under each species).
+  const FACTS = {
+    redPanda: 'About 60 cm long plus a 40 cm ringed tail. Busiest at dawn and dusk, feeds on bamboo leaves for up to 13 hours a day, rests in trees, and climbs down head first.',
+    giantPanda: 'About 1.5 m long and 75 cm at the shoulder. Eats bamboo sitting up for 10–14 hours a day, holding stalks with a “thumb” that is really a wrist bone, and sleeps most of the rest.',
+  };
+  const activityEls = new Map(); // animal id -> elements showing what it is doing
+  const animalName = (a) => {
+    const same = S().animals.filter((x) => x.type === a.type);
+    return `${SPECIES[a.type].label}${same.length > 1 ? ' ' + (same.indexOf(a) + 1) : ''}`;
+  };
+  const activityOf = (id) => app.animals.get(id)?.activity || '…';
+  const activitySpan = (id) => {
+    const el = h('span', { class: 'note' }, activityOf(id));
+    if (!activityEls.has(id)) activityEls.set(id, new Set());
+    activityEls.get(id).add(el);
+    return el;
+  };
+  app.animals.onActivity = (a) => {
+    for (const el of activityEls.get(a.id) || []) {
+      if (!el.isConnected) activityEls.get(a.id).delete(el);
+      else el.textContent = a.activity;
+    }
+  };
+
+  function addAnimal(type, x, z) {
+    const s = S();
+    if (s.animals.filter((a) => a.type === type).length >= SPECIES[type].max) { app.toast(`Up to ${SPECIES[type].max} ${SPECIES[type].plural.toLowerCase()}`); return null; }
+    if (x == null) [x, z] = app.animals.freeSpot(type, 0, 0);
+    else [x, z] = app.animals.settle(x, z, SPECIES[type].radius);
+    const a = { id: s.nextId++, type, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, r: Math.round(Math.random() * 628) / 100 };
+    s.animals.push(a);
+    done('animals');
+    if (app.mode === 'place') app.selectObject(`animal:${a.id}`);
+    render();
+    return a;
+  }
+  app.addAnimal = addAnimal;
+  function removeAnimal(id) {
+    const s = S();
+    s.animals = s.animals.filter((a) => a.id !== id);
+    if (app.selectedObj === `animal:${id}`) app.selectObject(null);
+    done('animals');
+    render();
+  }
+  function watchAnimal(id) {
+    const a = app.animals.get(id);
+    if (!a) return;
+    app.director.stop();
+    const { THREE } = app, sp = SPECIES[a.type];
+    const target = new THREE.Vector3(a.x, a.y + sp.h * 0.5, a.z);
+    const dir = app.camera.position.clone().sub(app.controls.target).setY(0).normalize();
+    if (dir.lengthSq() < 0.1) dir.set(0, 0, 1);
+    const far = a.type === 'giantPanda' ? 2.6 : 1.5;
+    app.flyTo(target, target.clone().add(dir.multiplyScalar(far)).add(new THREE.Vector3(0, far * 0.45, 0)));
+  }
+  const pokeLabel = (type) => (type === 'redPanda' ? '👋 Startle' : '🙃 Roll over');
+
+  /** The selected animal (Objects tab, in Place mode). */
+  function animalPanel(id) {
+    const a = S().animals.find((x) => x.id === id);
+    if (!a) return null;
+    return section('Selected', h('div', { class: 'selbox' },
+      h('h4', {}, animalName(a)),
+      activitySpan(id),
+      h('div', { class: 'btns' },
+        btn(pokeLabel(a.type), () => app.animals.poke(id)),
+        btn('◎ Watch', () => watchAnimal(id)),
+        btn('🗑 Remove', () => removeAnimal(id), 'danger'),
+      ),
+      note('Drag it to carry it somewhere else. It decides for itself what to do next.'),
+    ));
+  }
+
+  function animalsTab() {
+    const s = S();
+    activityEls.clear();
+    const kids = [];
+    for (const [type, sp] of Object.entries(SPECIES)) {
+      const mine = s.animals.filter((a) => a.type === type);
+      kids.push(section(sp.plural,
+        slider(`Number of ${sp.plural.toLowerCase()}`, mine.length, { min: 0, max: sp.max, step: 1, onChange: (n) => {
+          const cur = S().animals.filter((a) => a.type === type);
+          if (n > cur.length) for (let i = cur.length; i < n; i++) addAnimal(type);
+          else if (n < cur.length) {
+            const drop = new Set(cur.slice(n).map((a) => a.id));
+            S().animals = S().animals.filter((a) => !drop.has(a.id));
+            if (drop.has(app.parseSel?.(app.selectedObj)?.id)) app.selectObject(null);
+            done('animals');
+          }
+          render();
+        } }),
+        ...mine.map((a) => h('div', { class: 'animalrow' },
+          h('div', {}, h('b', {}, animalName(a)), activitySpan(a.id)),
+          h('div', { class: 'btns' },
+            btn(pokeLabel(type), () => app.animals.poke(a.id)),
+            btn('◎', () => watchAnimal(a.id)),
+          ),
+        )),
+        note(FACTS[type]),
+      ));
+    }
+    kids.push(section('Living with them',
+      note('Tap a red panda and it rears up on its hind legs, its real threat display; tap a giant panda and it rolls over. In Place mode, drag one to carry it, or add more from the Objects tab.'),
+      note('They follow the garden’s clock and season. Red pandas rest in the maple and curl up with their tail over their face when it’s cold; giant pandas go to the bamboo, sit up and eat.'),
+    ));
     return kids;
   }
 

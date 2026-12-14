@@ -10,6 +10,7 @@ import { Bonsai } from './bonsai.js';
 import { Water } from './water.js';
 import { Koi } from './koi.js';
 import { Objects } from './objects.js';
+import { Animals } from './animals.js';
 import { Weather } from './seasons.js';
 import { Ambience } from './audio.js';
 import { setupInput } from './input.js';
@@ -100,11 +101,12 @@ const water = new Water(scene);
 water.camera = camera; // keeps edit handles a constant size on screen
 const koi = new Koi(scene);
 const objects = new Objects(scene);
+const animals = new Animals(scene);
 const weather = new Weather(scene);
 const audio = new Ambience();
 
 const app = {
-  THREE, renderer, scene, camera, controls, canvas, courtyard, gravel, sky, bonsai, water, koi, objects, weather, audio,
+  THREE, renderer, scene, camera, controls, canvas, courtyard, gravel, sky, bonsai, water, koi, objects, animals, weather, audio,
   store, mode: 'view', HOME, env: null, maxLights: 4,
   aaAtStart: startAA, gfx: null, dynScale: 1, shadowDirty: true,
   power: 'active', powerScale: 1, userPaused: false, needsRender: true,
@@ -185,6 +187,7 @@ store.subscribe((sections, source) => {
   if (has('strokes')) gravel.apply(s.strokes);
   if (has('tree')) bonsai.build(s.tree);
   if (has('objects')) objects.apply(s.objects);
+  if (has('animals')) animals.apply(s.animals, s);
   if (has('water')) { water.apply(s.water); koi.apply(s.water); gravel.setPonds(s.water.ponds); app.shadowDirty = true; }
   if (has('season')) {
     bonsai.setSeason(s.season); objects.setSeason(s.season); courtyard.setSeason(s.season); weather.setSeason(s.season);
@@ -268,6 +271,7 @@ function step() {
     water.update(dt, env);
     koi.update(dt, t, water);
     objects.update(dt, t, env, app.maxLights);
+    animals.update(dt, env, s);
     weather.update(dt, t, env, s);
     gravel.update();
     audio.update(raw, audioEnv(env, s));

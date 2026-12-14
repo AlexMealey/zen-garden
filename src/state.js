@@ -1,6 +1,6 @@
 // Single serialisable garden state with change events and undo/redo.
 
-const UNDO_KEYS = ['tree', 'strokes', 'objects', 'water', 'season', 'weather'];
+const UNDO_KEYS = ['tree', 'strokes', 'objects', 'animals', 'water', 'season', 'weather'];
 const subs = new Set();
 let S = null;
 let undoStack = [], redoStack = [];
@@ -21,7 +21,7 @@ export const store = {
     S = state;
     undoStack = []; redoStack = [];
     lastSnap = snap();
-    emit(['tree', 'strokes', 'objects', 'water', 'sky', 'season', 'weather', 'ambience', 'settings'], source);
+    emit(['tree', 'strokes', 'objects', 'animals', 'water', 'sky', 'season', 'weather', 'ambience', 'settings'], source);
   },
 
   /** Signal that sections were mutated in place. */

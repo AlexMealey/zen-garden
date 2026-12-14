@@ -35,6 +35,11 @@ export function defaultState({ withStrokes = true } = {}) {
       o('stone', 0.05, 3.05, 2.4, 1, 3),
       o('stone', -0.1, 2.3, 0.7, 0.85, 4),
     ],
+    // a red panda near the maple and a giant panda near the bamboo
+    animals: [
+      { id: id++, type: 'redPanda', x: 2.7, z: -3.3, r: 2.2 },
+      { id: id++, type: 'giantPanda', x: -2.5, z: -3.2, r: -1.2 },
+    ],
     water: defaultWater(),
     sky: { hour: 16.6, auto: false, speed: 1 },
     season: 'spring',

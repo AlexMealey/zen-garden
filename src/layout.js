@@ -19,6 +19,12 @@ export const CATALOG = {
   basin:   { label: 'Water basin',   icon: '◎', radius: 0.32, h: 0.45 },
 };
 
+// Animals (see animals.js). radius: personal space (m); h: rough height (m), for the auto camera.
+export const SPECIES = {
+  redPanda:   { label: 'Red panda',   plural: 'Red pandas',   icon: '🦊', max: 4, radius: 0.2,  h: 0.4 },
+  giantPanda: { label: 'Giant panda', plural: 'Giant pandas', icon: '🐼', max: 3, radius: 0.43, h: 0.77 },
+};
+
 /** Footprint radius (m) of a placed object, including its size and (for bridges) its length. */
 export const footprint = (o) => (o.type === 'bridge' ? (o.len || 1.5) / 2 + 0.05 : CATALOG[o.type]?.radius || 0.4) * (o.s || 1);
 
