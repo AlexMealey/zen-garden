@@ -188,3 +188,8 @@ body.drifting.idle #c { cursor: none; }
   .actions button { width: 32px; height: 32px; }
   .actions #home { display: none; }
 }
+.animalrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.animalrow b { display: block; font-size: 13px; }
+.animalrow .note { margin: 0; display: block; }
+.animalrow .btns { margin: 0; flex-wrap: nowrap; }
+.selbox > .note:first-of-type { display: block; }

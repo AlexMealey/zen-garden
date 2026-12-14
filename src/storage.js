@@ -36,6 +36,10 @@ export function normalize(s) {
   delete out.settings.quality;
   out.strokes = Array.isArray(s.strokes) ? s.strokes : [];
   out.objects = Array.isArray(s.objects) ? s.objects : d.objects;
+  // Saves from before the animals arrived get the default pair (with ids that don't clash).
+  if (!Array.isArray(s.animals)) {
+    out.animals = d.animals.map((a) => ({ ...a, id: out.nextId++ }));
+  }
   return out;
 }
 

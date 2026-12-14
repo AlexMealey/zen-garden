@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { HALF, CATALOG, inCourt, footprint } from './layout.js';
+import { HALF, CATALOG, SPECIES, inCourt, footprint } from './layout.js';
 import { inAnyPond, pushOutOfPonds, settlePond, pondRadiusAt, bridgeSnap, streamTarget, newPond, LIMITS } from './waterlayout.js';
 import { simplify, ripples, dentStroke } from './patterns.js';
 
 const TAP_PX = 7;
 
 export function setupInput(app) {
-  const { canvas, camera, controls, store, gravel, bonsai, objects, water, koi } = app;
+  const { canvas, camera, controls, store, gravel, bonsai, objects, water, koi, animals } = app;
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -39,12 +39,14 @@ export function setupInput(app) {
     app.onModeChange?.(mode);
   };
 
-  /** 'pond:3' / 'stream:5' select water; numbers select objects; 'tree' the bonsai. */
+  /** 'pond:3' / 'stream:5' select water, 'animal:7' an animal; numbers select objects; 'tree' the bonsai. */
   const parseSel = (id) => (typeof id === 'string' && id.includes(':') ? { kind: id.split(':')[0], id: +id.split(':')[1] } : null);
   app.parseSel = parseSel;
   function selectObject(id) {
-    objects.select(parseSel(id) ? null : id);
-    water.select(parseSel(id));
+    const sel = parseSel(id);
+    objects.select(sel ? null : id);
+    water.select(sel && sel.kind !== 'animal' ? sel : null);
+    animals.select(sel && sel.kind === 'animal' ? sel.id : null);
     app.selectedObj = id;
     app.onSelectObject?.(id);
   }
@@ -93,7 +95,14 @@ export function setupInput(app) {
       // Water is ignored while an item is armed, so you can drop things (bridges!) onto it.
       const wp = app.armed ? null : water.pick(ray);
       const id = objects.pick(ray);
-      if (wp && wp.kind === 'handle') {
+      const animalId = app.armed ? null : animals.pick(ray);
+      if (animalId != null) {
+        // pick the animal up; it dangles from the pointer until put down
+        owns = true;
+        gesture.kind = 'moveAnimal';
+        gesture.animalId = animalId;
+        selectObject(`animal:${animalId}`);
+      } else if (wp && wp.kind === 'handle') {
         owns = true;
         gesture.kind = 'waterHandle';
         gesture.h = wp;
@@ -153,6 +162,12 @@ export function setupInput(app) {
       if (g.kind === 'move') { objects.apply(s.objects); } else { bonsai.root.position.set(o.x, 0, o.z); }
       g.changed = true;
       app.shadowDirty = true;
+    } else if (g.kind === 'moveAnimal') {
+      const p = groundPoint();
+      if (!p) return;
+      if (!g.changed) animals.hold(g.animalId);
+      animals.moveHeld(g.animalId, THREE.MathUtils.clamp(p.x, -HALF + 0.4, HALF - 0.4), THREE.MathUtils.clamp(p.z, -HALF + 0.4, HALF - 0.4));
+      g.changed = true;
     } else if (g.kind === 'moveWater' && g.orig) {
       const p = groundPoint();
       const item = p && waterItem(g.w.kind, g.w.id);
@@ -283,6 +298,8 @@ export function setupInput(app) {
         objects.updateRing();
         if (g.kind === 'moveTree') objects.ring.position.set(o.x, 0.03, o.z);
       }
+    } else if (g.kind === 'moveAnimal') {
+      if (g.changed) putDownAnimal(g.animalId);
     } else if (g.kind === 'moveWater' || g.kind === 'waterHandle') {
       if (g.changed) { app.waterDirty = false; store.changed('water', 'input'); store.commit(); }
     } else if (g.kind === 'tap' && !g.moved) {
@@ -298,11 +315,22 @@ export function setupInput(app) {
     gesture = null;
     if (!g) return;
     if (g.kind === 'stroke') gravel.setLive(null);
+    if (g.kind === 'moveAnimal') { if (g.changed) putDownAnimal(g.animalId); return; }
     if (g.changed) {
       // keep what was done so far (state was already updated live)
       store.changed(g.kind === 'move' ? ['objects'] : g.kind === 'moveWater' || g.kind === 'waterHandle' ? ['water'] : ['tree'], 'input');
       store.commit();
     }
+  }
+
+  /** Drop a carried animal and remember where it was put. */
+  function putDownAnimal(id) {
+    const spot = animals.release(id);
+    const a = store.s.animals.find((x) => x.id === id);
+    if (!spot || !a) return;
+    [a.x, a.z] = spot;
+    store.changed('animals', 'input');
+    store.commit();
   }
 
   function onTap(e) {
@@ -317,6 +345,7 @@ export function setupInput(app) {
         const p = groundPoint();
         if (!p || !inCourt(p.x, p.z, 0.3)) return;
         if (app.armed === 'pond' || app.armed === 'stream') return placeWater(app.armed, p);
+        if (SPECIES[app.armed]) return app.addAnimal(app.armed, p.x, p.z);
         const rad = CATALOG[app.armed].radius;
         if (app.armed !== 'bridge' && inAnyPond(s.water, p.x, p.z, rad * 0.4)) { app.toast('That spot is in a pond'); return; }
         const o = { id: s.nextId++, type: app.armed, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100, r: Math.round(Math.random() * 628) / 100, s: 1, v: 1 + Math.floor(Math.random() * 20) };
@@ -329,7 +358,9 @@ export function setupInput(app) {
       } else selectObject(null);
       return;
     }
-    // View mode: feed the koi
+    // View mode: tap an animal to get a reaction, or the pond to feed the koi
+    const animalId = animals.pick(ray);
+    if (animalId != null) { animals.poke(animalId); return; }
     const hit = water.hit(ray);
     if (hit) {
       koi.feed(hit.point.x, hit.point.z, water.surfaceY());
@@ -352,6 +383,7 @@ export function setupInput(app) {
     else if (k === 'b') app.ui?.mode('shape');
     else if (k === 'p') app.ui?.mode('place');
     else if (app.mode === 'place' && app.selectedObj != null && app.selectedObj !== 'tree') {
+      if (parseSel(app.selectedObj)?.kind === 'animal' && (k === 'z' || k === 'x')) return; // animals choose their own way
       if (k === 'delete' || k === 'backspace') app.ui?.deleteSelected();
       else if (k === 'z' || k === 'x') app.ui?.rotateSelected(k === 'z' ? -0.3927 : 0.3927);
     }
